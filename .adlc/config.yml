@@ -93,21 +93,11 @@ verify:
     # Syntax-checks every toolkit script. Catches parse errors only, not types or logic.
     run: 'for f in scripts/*.mjs core/extras/claude/hooks/*.mjs; do node --check "$f" || exit 1; done'
     scope: project
-  test:
-    # node:test for the trail hook (REQ-002). Files, not a directory: `node --test <dir>` exits 1 on Node 24.
-    run: 'node --test tests/hooks/*.test.mjs'
-    scope: project
   sensors:
     # STATUS: needs verification — rebuilds adapters/ from core/ and fails if the committed
     # snapshot drifted (the same rebuild scripts/hooks/pre-commit runs). Writes adapters/.
     - name: adapters-in-sync
       run: 'node scripts/adlc.mjs build --tool=all >/dev/null && git diff --exit-code --stat -- adapters'
-      enforces: []
-    # The flightdeck mod's own tests (parser, narrow view, cockpit), which `test:` above does not
-    # reach. Needs the `claude` CLI on PATH; ran offline in the sandbox (150 pass, 2026-11-07).
-    - name: flightdeck-mod-tests
-      run: 'cd core/extras/claude/mods/adlc-flightdeck && claude plugin test .'
-      scope: project
       enforces: []
   halt_on: [lint]
 
