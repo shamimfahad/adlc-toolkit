@@ -4,7 +4,7 @@ import { describe, expect, mock, test, type TestBody } from 'claude-code/testing
 import type { FlightDeck, FlightGateAsk, FlightGit, FlightItem, FlightLane, FlightTrail } from '../types'
 import {
   COMPACT_TIMEOUT_MS, autoCompactApplies, buildReq, describeTool, displayLabel, eta, fitCell, fitStory, gateNumber, idOf, isApproveLike, markSpans, nodeCount, optionRows, parseDebrief, parseQa,
-  parseDispatch, parseGateCard, parseTable, ringGlyph, rowCount, runs, shortLabel, splitFolder, storyGist, storyLines, tablePlan, taskGlyphs, timeline,
+  parseDispatch, parseGateCard, parseTable, ringGlyph, rowCount, runs, scanQueue, shortLabel, splitFolder, storyGist, storyLines, tablePlan, taskGlyphs, timeline,
 } from '../hooks/model'
 import {
   filterItems, firstLine, hotFor, hotTail, notesFor, optionsFromDecision, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseOf,
@@ -2368,6 +2368,241 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
     expect((await ui.find({ key: 'size' }))?.text).toBe('⤢') // not forced again
     await ui.unmount()
   })
+
+  test('a refused rescan timer never stops the rescans: the next trigger scans again (AC13)', async ($, on) => {
+    // The scanned() world with a clock of the test's own: a timer fires when asked, unless refused.
+    // mock.clock cannot refuse one, and a second on('clock.after') does not load.
+    let refuse = 0
+    let now = 10_000_000
+    on('clock.now', async () => ({ value: now }) as never)
+    on('clock.after', async () => {
+      if (refuse > 0) { refuse -= 1; throw new Error('timer refused') }
+      return { value: undefined } as never
+    })
+    on('clock.every', async () => { throw new Error('no heartbeat here') }) // a refused period ends the interval
+    mock.store(on)
+    on('command.register', async () => ({ value: { command: 'flight' } }) as never)
+    on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
+    on('session.cwd', async () => ({ value: 'D:/repo' }) as never)
+    on('fs.exists', async ($, e) => ({ value: (e as { path: string }).path.endsWith('D:/repo/.adlc') }) as never)
+    let scans = 0 // each scan lists the specs folder once
+    on('fs.list', async ($, e) => {
+      const isSpecs = (e as { path: string }).path.endsWith('D:/repo/.adlc/specs')
+      if (isSpecs) scans += 1
+      return { value: isSpecs ? [{ kind: 'dir', name: 'REQ-042-payment-retries' }] : [] } as never
+    })
+    files(on, { [`${FOLDER}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3, gateState: 'awaiting' }) })
+    on('process.run', async () => ({ value: no }) as never)
+    state(on, 'settings', settings)
+    state(on, 'trail', {})
+    state(on, 'lanes', [])
+    on('turn.complete', async () => ({ text: '' }))
+    const turnEnds = () => $.turn.complete({ turnId: 't1', usage: {}, reason: 'end', isAborted: false, answer: '' } as never) // → queueScan
+    await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+    const first = scans
+    expect(first).toBeGreaterThan(0) // session.start scanned
+    refuse = 1
+    await turnEnds()
+    await settle(() => false)
+    expect(scans).toBe(first) // the timer was refused: no scan
+    now += 6_000 // past SCAN_LOST_MS: the refused queue counts as lost
+    await turnEnds()
+    await settle(() => scans > first)
+    expect(scans).toBeGreaterThan(first) // the next trigger queued again and scanned
+  })
+})
+
+describe('the rescan queue (model.ts scanQueue)', () => {
+  /**
+   * A clock whose answers the test hands out one by one (an Error rejects that one), and a timer the test fires,
+   * refuses or makes throw. `clockThrows`: `now()` throws at once. `ms`: every wait the queue asked for.
+   */
+  const rig = () => {
+    const answers: ((n: number | Error) => void)[] = []
+    const timers: (() => void)[] = []
+    const w = { throwNext: 0, runs: 0, asked: 0, clockThrows: false, ms: [] as number[] }
+    const c = {
+      now: () => {
+        if (w.clockThrows) throw new Error('no clock')
+        return new Promise<number>((r, j) => { answers.push(n => (n instanceof Error ? j(n) : r(n))) })
+      },
+      after: (ms: number, fn: () => void) => {
+        w.asked += 1
+        w.ms.push(ms)
+        if (w.throwNext > 0) { w.throwNext -= 1; throw new Error('a non-negative number of milliseconds') }
+        timers.push(fn)
+      },
+      run: () => { w.runs += 1 },
+    }
+    return { c, w, answers, timers }
+  }
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }
+
+  test('a burst of triggers is one scan', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers, timers } = rig()
+    q.trigger(c, 150)
+    answers.shift()?.(1_000)
+    q.trigger(c, 150)
+    q.trigger(c, 150)
+    for (const a of answers.splice(0)) a(1_100)
+    await flush()
+    expect(w.asked).toBe(1)
+    timers.shift()?.()
+    expect(w.runs).toBe(1)
+    expect(q.isQueued()).toBe(false)
+  })
+
+  test('$.clock.after throwing at once clears the queue, and the next trigger scans (QUAL-003)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers, timers } = rig()
+    w.throwNext = 1
+    q.trigger(c, 150)
+    expect(q.isQueued()).toBe(false) // cleared there and then, not left to the lost-queue rule
+    for (const a of answers.splice(0)) a(1_000)
+    await flush()
+    q.trigger(c, 150) // the same clock: only the catch lets this one queue
+    for (const a of answers.splice(0)) a(1_000)
+    await flush()
+    expect(w.asked).toBe(2)
+    timers.shift()?.()
+    expect(w.runs).toBe(1)
+  })
+
+  test('a late clock answer from an earlier queue does not stamp a newer one', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers } = rig()
+    w.throwNext = 1
+    q.trigger(c, 150) // queue 1: its timer throws, its clock answer still out
+    const late = answers.shift()
+    q.trigger(c, 150) // queue 2: held
+    answers.shift()?.(10_000)
+    await flush()
+    late?.(0) // queue 1's answer arrives last
+    await flush()
+    q.trigger(c, 150) // a trigger 1 s into queue 2: not lost
+    answers.shift()?.(11_000)
+    await flush()
+    expect(w.asked).toBe(2) // no third timer: queue 2 kept its own stamp
+    expect(q.isQueued()).toBe(true)
+  })
+
+  test('a queue older than the limit is lost: the next trigger queues again', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers } = rig()
+    q.trigger(c, 150) // refused: its timer never fires
+    answers.shift()?.(10_000)
+    await flush()
+    q.trigger(c, 150)
+    answers.shift()?.(16_000)
+    await flush()
+    expect(w.asked).toBe(2)
+    expect(w.ms).toEqual([150, 150]) // the wait the caller named, the requeue's too
+  })
+
+  test('a trigger answered before the queue\'s own clock answer never counts the queue as lost (QUAL-005)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers } = rig()
+    q.trigger(c, 150) // its clock answer still out
+    q.trigger(c, 150) // held
+    answers[1]?.(16_000) // the held trigger's answer comes first
+    await flush()
+    expect(w.asked).toBe(1)
+    expect(q.isQueued()).toBe(true)
+    answers[0]?.(15_000)
+    await flush()
+    expect(w.asked).toBe(1)
+  })
+
+  test('the queue\'s clock rejecting: the next trigger whose clock answers counts the queue as lost (QUAL-005)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers } = rig()
+    q.trigger(c, 150) // refused: its timer never fires
+    answers.shift()?.(new Error('no clock'))
+    await flush()
+    q.trigger(c, 150)
+    answers.shift()?.(1)
+    await flush()
+    expect(w.asked).toBe(2)
+    expect(q.isQueued()).toBe(true)
+  })
+
+  test('a late rejection from an earlier queue does not mark a newer one lost (QUAL-005)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers } = rig()
+    w.throwNext = 1
+    q.trigger(c, 150) // queue 1: its timer throws, its clock answer still out
+    const late = answers.shift()
+    q.trigger(c, 150) // queue 2
+    answers.shift()?.(10_000)
+    await flush()
+    late?.(new Error('no clock')) // queue 1's clock rejects last
+    await flush()
+    q.trigger(c, 150) // 1 s into queue 2: not lost
+    answers.shift()?.(11_000)
+    await flush()
+    expect(w.asked).toBe(2)
+  })
+
+  test('a clock that rejects for the queue and for the next trigger: no age can be told, the queue is lost (QUAL-005)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers, timers } = rig()
+    q.trigger(c, 150) // refused: its timer never fires
+    answers.shift()?.(new Error('no clock'))
+    await flush()
+    q.trigger(c, 150)
+    answers.shift()?.(new Error('no clock'))
+    await flush()
+    expect(w.asked).toBe(2)
+    expect(w.ms).toEqual([150, 150])
+    timers.pop()?.()
+    expect(w.runs).toBe(1)
+    expect(q.isQueued()).toBe(false)
+  })
+
+  test('a held trigger whose clock rejects, the queue\'s clock having answered: still one scan, nothing thrown', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, answers, timers } = rig()
+    q.trigger(c, 150)
+    answers.shift()?.(1_000)
+    await flush()
+    q.trigger(c, 150)
+    answers.shift()?.(new Error('no clock'))
+    await flush()
+    expect(w.asked).toBe(1)
+    timers.shift()?.()
+    expect(w.runs).toBe(1)
+  })
+
+  test('a clock that throws at once never wedges the queue (CORR-006)', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, timers } = rig()
+    w.clockThrows = true
+    q.trigger(c, 150) // does not throw; the timer is still asked for
+    expect(w.asked).toBe(1)
+    expect(q.isQueued()).toBe(true)
+    await flush()
+    timers.shift()?.()
+    expect(w.runs).toBe(1)
+    q.trigger(c, 150) // refused this time
+    await flush()
+    q.trigger(c, 150) // the clock failed for the queue and fails again: lost, queued again
+    await flush()
+    expect(w.asked).toBe(3)
+    expect(w.ms).toEqual([150, 150, 150])
+  })
+
+  test('a clock that never answers does not hold the scan back: the timer still fires', async () => {
+    const q = scanQueue(5_000)
+    const { c, w, timers } = rig()
+    q.trigger(c, 150) // no answer ever handed out
+    q.trigger(c, 150)
+    await flush()
+    expect(w.asked).toBe(1)
+    timers.shift()?.()
+    expect(w.runs).toBe(1)
+    expect(q.isQueued()).toBe(false)
+  })
 })
 
 describe('gate reply lock', () => {
@@ -2385,7 +2620,7 @@ describe('gate reply lock', () => {
     await end(false) // Claude ends its turn; the marker is unchanged and the fixer still flies
     ui = await mountPane($, 'terminal')
     expect(await ui.find({ type: 'Text', text: /sent.* — round 1 working/ })).toBeDefined()
-    await ui.press({ key: 'opt-approve' })
+    expect(await ui.find({ key: 'opt-approve' })).toBeUndefined() // the held reply withholds the options
     await settle(() => false)
     expect(sent.length).toBe(1) // one click, one reply: the gate is not offered again
     await ui.unmount()

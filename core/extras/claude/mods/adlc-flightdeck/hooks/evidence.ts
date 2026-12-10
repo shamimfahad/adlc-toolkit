@@ -23,15 +23,17 @@ export const absPath = (root: string, rel: string) => (isAbs(rel) ? normPath(rel
 /**
  * An editor link from the settings template: `{path}`, `{line}`, `{col}` substituted,
  * the path percent-encoded where a terminal would choke (spaces), never the slashes or
- * the drive colon.
+ * the drive colon. One pass over the template with a function replacer, so nothing in the path
+ * is read again: a `$&`, `$'` or `` $` `` stays literal, and so does a `{line}` or `{col}`
+ * (CORR-005). Each placeholder is filled once; a repeated `:{line}` or `:{col}` is dropped.
  */
 export function editorHref(template: string, path: string, line?: number, col?: number): string {
-  const p = normPath(path).replace(/ /g, '%20')
-  return template
-    .replace('{path}', p)
-    .replace('{line}', String(line ?? 1))
-    .replace('{col}', String(col ?? 1))
-    .replace(/:(\{line\}|\{col\})/g, '')
+  const fill: Record<string, string> = { path: normPath(path).replace(/ /g, '%20'), line: String(line ?? 1), col: String(col ?? 1) }
+  const done = new Set<string>()
+  return template.replace(/(:?)\{(path|line|col)\}/g, (all: string, colon: string, k: string) => {
+    if (!done.has(k)) { done.add(k); return colon + fill[k] }
+    return colon && k !== 'path' ? '' : all
+  })
 }
 
 export const EDITOR_PRESETS: { value: string; label: string }[] = [

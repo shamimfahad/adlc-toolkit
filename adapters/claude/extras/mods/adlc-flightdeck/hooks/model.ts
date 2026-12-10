@@ -1,5 +1,5 @@
 // Pure helpers: no `$`, no state. Everything here is unit-tested.
-import type { FlightFuel, FlightHit, FlightKind, FlightPhase, FlightReq, FlightSettings } from '../types'
+import type { FlightBandInput, FlightBandState, FlightFuel, FlightHit, FlightKind, FlightPhase, FlightReq, FlightSettings } from '../types'
 import type { VaultPhase } from './vault'
 
 export const REQ_PHASES = ['spec', 'architect', 'implement', 'review', 'ship']
@@ -277,6 +277,22 @@ export function typicalCost(fuel: FlightFuel, phase: string, exclude: string): {
 const SPIN = '◐◓◑◒'
 export const spinFrame = (now: number) => SPIN[Math.floor(now / 250) % 4] ?? '◐'
 export const pulse = (now: number) => Math.floor(now / 600) % 2 === 0
+
+// ---------- the band's state (plan v1.17 §3) ----------
+
+/**
+ * The band's state, highest first: blocked › gate › findings › fanout › running › boundary › idle. `fanout` is two or
+ * more live lanes; `running` the main loop busy or one live lane. The row draws the same in every state (REQ-004).
+ */
+export function bandState(i: FlightBandInput): FlightBandState {
+  if (i.blocked) return 'blocked'
+  if (i.gate) return 'gate'
+  if (i.findings) return 'findings'
+  if (i.lanesLive >= 2) return 'fanout'
+  if (i.busy || i.lanesLive === 1) return 'running'
+  if (i.boundary) return 'boundary'
+  return 'idle'
+}
 
 // ---------- compaction: the context ring and the auto-compact rule ----------
 
@@ -848,4 +864,46 @@ export function markSpans(line: string): { text: string; tone: 'ok' | 'warn' | '
   }
   if (last < line.length) out.push({ text: line.slice(last), tone: 'plain' })
   return out
+}
+
+// ---------- the rescan queue (register.tsx queueScan; pure, so a test can drive the clock) ----------
+
+/** What the rescan queue asks of the engine: the time, a one-shot timer (`$.clock.after`), and the scan itself. */
+export type ScanClock = { now: () => Promise<number>; after: (ms: number, fn: () => void) => unknown; run: () => void }
+
+/** The clock's answer as a promise: a `now()` that throws at once is a clock that rejects (CORR-006). */
+const askClock = (c: ScanClock): Promise<number> => {
+  try { return Promise.resolve(c.now()) } catch (e) { return Promise.reject(e) }
+}
+
+/**
+ * Coalesces bursts of triggers into one scan. A timer a hook refuses never fires, and `$.clock.after` cannot say so
+ * (it hands back only `cancel`), so a queue older than `lostMs` counts as lost: the next trigger clears it and queues
+ * again. `after` throwing at once (it does for a bad wait) clears the queue there and then. Each queue is numbered, so
+ * a late clock answer from an earlier queue never stamps a newer one. A clock that fails (throws or rejects) never
+ * stops the timer being asked for; when it failed for the queue and fails again for a later trigger, no age can be
+ * told, so the queue counts as lost. Not covered: a clock that never answers while the hook refuses the timer.
+ */
+export function scanQueue(lostMs: number) {
+  let queued = false
+  let queuedAt = 0 // the clock when `queued` was set
+  let gen = 0 // the current queue's number
+  const trigger = (c: ScanClock, delayMs: number): void => {
+    if (queued) {
+      void askClock(c).then(now => {
+        if (queued && now - queuedAt > lostMs) { queued = false; trigger(c, delayMs) }
+      }).catch(() => {
+        if (queued && queuedAt === -Infinity) { queued = false; trigger(c, delayMs) }
+      })
+      return
+    }
+    queued = true
+    const mine = ++gen
+    queuedAt = Infinity // never lost before the clock answers
+    void askClock(c).then(now => { if (gen === mine) queuedAt = now }, () => { if (gen === mine) queuedAt = -Infinity })
+    try {
+      c.after(delayMs, () => { queued = false; c.run() })
+    } catch { queued = false }
+  }
+  return { trigger, isQueued: () => queued }
 }

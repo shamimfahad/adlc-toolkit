@@ -92,7 +92,10 @@ and the pipeline's text gate cards still work there as before.
 ```
 
 Clicking the text or `⤢` opens the flightdeck. `resume` appears before `⤢` only for a gate this
-session has no card for (opened in another session): it runs `/proceed <id>`, which re-emits it.
+session has no card for (opened in another session): it runs `/proceed <id>` (`/bugfix <id>` for a
+BUG), which re-emits it. It runs the command through `$.command.run`, queued until the session is idle;
+if the engine refuses (the command is not installed here, or a limit), a toast says to type it. Before
+0.12.0 it sent the text as a prompt, which the engine refuses for a mod, so it never worked.
 The context ring (`◔ 30%`, before `resume` and `⤢`) is described under *The context ring* below.
 `[-]` is the engine's own mark (ctrl+x ctrl+a): it collapses the band.
 
@@ -367,7 +370,8 @@ live in the page body and are letters only, which fire once the band has focus: 
 the gate's options by position (they skip `c`, `m`, `h` and `s`, so nothing in one view shares a key),
 `c` sends the composed findings reply. `m` is reserved (`KEYS.mermaid`) but bound to nothing: no key
 opens a diagram's source. No band Button has a digit: the
-engine presses one from an empty prompt. The keys are `KEYS` and `OPTION_KEYS` in `hooks/register.tsx`.
+engine presses one from an empty prompt. The keys are `KEYS` in `hooks/register.tsx` and `OPTION_KEYS` in
+`hooks/surfaces.ts` (the builder hands the letters out).
 
 ### Settings
 
@@ -376,6 +380,115 @@ Per user, per machine (`$.store`), never in the vault: the editor link template
 auto compact (`off`, `on approve`, `past compact at`), narrow below, open on session start, gate cards, show all unshipped, and buttons that forget this vault's
 trail and its viewed marks — each a row of `[choices]`, the current one in the accent. History's filter
 sits on the History view. `/flight band` hides or shows the whole flightdeck.
+
+## How the band and pages are drawn (0.12.0)
+
+Since 0.12.0 the band and every phase page are drawn through the toolkit's A2UI catalog,
+`core/ui/adlc-catalog.v1.json` (A2UI is a JSON format for UI; the catalog names the 19 components a
+renderer must know). Nothing on screen changed: every page looks and acts as it did in 0.11.0. The
+decision is the toolkit's ADR-005.
+
+Each render takes three steps, all in memory:
+
+1. **Build** (`hooks/surfaces.ts`, pure). From what the render already read, the builder makes A2UI
+   messages for three surfaces: `band`, `gate:<REQ>` (a gate that is open) and `phase:<REQ>:<n>`
+   (any other tab). The layout arithmetic happens here, as data: wrapping at the band's width, the
+   fold-to-fit decisions, row counts, which option gets which letter.
+2. **Fold** (`hooks/a2ui.ts`, pure). `apply(state, message)` folds the messages into surfaces:
+   `createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface` and `{ "@path" }`
+   bindings. Ids are kept in prototype-free maps, so an id like `__proto__` is just an id.
+3. **Map** (`hooks/mapper.tsx`). One adapter per catalog component turns a surface into the engine's
+   elements, with the same keys as 0.11.0. A component carries only an action's name as data; the
+   adapter gets the real function from a `ctx` the mod passes in (`choose`, `ref`, `pressRing`,
+   `resume`, …). So a pressed option is the same Button with the same press as before. An unknown
+   component draws nothing and is counted.
+
+The pages are built for this terminal: text is already wrapped and folds are decided for the band's
+height. They are not the renderer-neutral export 1.18 plans.
+
+**Chrome the catalog has no component for** (ADR-005). Some of the page has no catalog name. The
+component it sits in draws it, from its own props and from data bound in the surface, so a second
+renderer has to follow the same conventions:
+
+| Component | Also draws |
+|---|---|
+| `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the level-1 row (the `ReqStrip` is its left half) with `history · settings · ⤢/⤡ · ×`, then the `PhaseStrip` or a rule |
+| `PhaseStrip` | the wide tabs, or the list home below *narrow below* |
+| `GateCard` | the GATE line (from `/v/root`: glyph, tone, text), SO FAR, the story and blocks in page order, Claude's note, the rule, then the sent line or the card: summary, stacked options, the recommended option's consequence, the standard-options note, the `[⟳ compact first]` row |
+| `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt instead of sending |
+| `FindingsGrid` | the compose row: `send “…”` and `edit first` |
+| `ContextMeter` | the ring; with `showCompact`, pressing it compacts |
+
+The STORY head rows, `story-tab`, `story-collapsed` and the `evidence` row at open height are still
+drawn by `register.tsx` and handed to the `GateCard` through `ctx.chrome`.
+
+**FileLink** draws and opens exactly as 0.11.0's file links do: an editor hyperlink in the terminal, a
+`code -g` button in the desktop app. It does **not** mark the file viewed, although the catalog says a
+FileLink does. That gap is kept on purpose (parity first) and is an open follow-up.
+
+**The band's state.** The band works out one of seven states (plan v1.17 §3), highest first:
+`blocked` › `gate` › `findings` › `fanout` › `running` › `boundary` › `idle`. `blocked` has three
+causes, each with its own clear: a main-loop turn that ended in an error or was aborted (cleared by the
+next turn that ends with an answer), a `ui.fault` from this mod (same clear), and a vault scan that
+threw (cleared by the next good scan). The band looks the same in every state for now. A change of
+state writes one line to the debug log, `band: <state> (<cause>)`, with the cause only when blocked.
+
+**Rescans never stop.** If the engine refuses the timer that runs a queued rescan, the mod can't tell
+(the timer call returns normally). So a rescan queued more than 5 s ago counts as lost, and the next
+trigger queues it again. A wrong guess costs one extra scan. A timer call that throws at once (it does
+for a bad wait) clears the queue there and then. A clock that throws or rejects never stops the timer
+being asked for; if it failed for the queue and fails again for a later trigger, the queue counts as lost.
+The queue lives in `hooks/model.ts` (`scanQueue`), so its tests drive the clock by hand.
+
+**Proof.** `tests/golden/` holds 67 drawn trees captured from 0.11.0 before any of this changed (REQ,
+BUG and `/task` pages, every tab state, every width class, every fold, the band rows), and
+`tests/parity.test.tsx` checks today's tree equals each one. A golden that differs is a bug to fix,
+never a file to refresh. `node tests/golden/capture.mjs` captures them again in a temporary copy and
+says whether they are byte-identical (`CAPTURE=1` rewrites them; never needed). `tests/golden/buttons.json`
+lists every keyed Button in the goldens; `buttons.test.mjs` (run by the toolkit's hook suite) fails when
+a Button is pressed by no test. The toolkit's hook suite (`node --test tests/hooks/*.test.mjs`, from the
+repo root) also runs `tests/hooks/flightdeck-catalog.test.mjs`: it runs the parity cells and lays out a set
+of accepted notes (`buildAside`) in a temporary copy, collects every surface built (171: `band`, `gate:*`,
+`phase:*`, `aside:*`), and checks each with the CLI's own `checkSurface` against the catalog: zero
+problems, or it fails. It needs `claude` on the PATH; without it the test is skipped with the reason
+`catalog check NOT run`, and fails instead when `CI` is set. It finds the two places it hooks into by their text (`apply(emptyState(), ` in
+`hooks/register.tsx`, the one `c.setup(on)` in `tests/parity.test.tsx`) and fails with "update this test"
+when either changes.
+
+## Claude's note (the aside)
+
+At an open gate the model may add a short note beside the evidence, written only through
+`node scripts/adlc.mjs ui aside` into `<REQ>/ui/aside.json`. The mod draws it, but checks it again
+itself first (`hooks/aside.ts`), because the model can write that file by other means.
+
+- **Where.** At **max** height only, on the open gate's page: below the evidence, above the options,
+  under a dim `Claude's note` label, two columns in. Nothing shows at **open** height. It stays while
+  the gate is open, also after you reply.
+- **How it is read.** On the usual vault rescan, only while that REQ's gate is open. A file over
+  4096 bytes is not read at all. A symlink, or anything that is not a plain file, is skipped. No other
+  surface is ever read from disk.
+- **Drawn as nothing** when: the JSON does not parse; it is not one v1.0 `createSurface` named
+  `aside:<that REQ's id>` with the toolkit's catalog; its stamped gate (`adlc_gate`) is not the gate
+  the marker says is open; it was written before the marker (a note from an earlier round of the same
+  gate does not come back after a `revise`); it has no root, or its children loop.
+- **Drawn as one dim line** when it is over 4096 bytes or over 12 components:
+  `Claude's note is … over the limit …, so it is not shown.`
+- **Dropped and counted** (`Claude's note · 2 dropped`): any component the catalog does not mark as
+  model-allowed (only `Callout`, `Note`, `FileLink`, `DiagramBlock`, `KeyValue` are); a `Callout`
+  with no `FileLink` child; any action other than an `openFile` call; any file path that is not
+  repo-relative (a leading `/` or `~`, `..`, a scheme or drive letter, `%`, a backtick, control
+  characters), checked after bindings are resolved and again once normalised; a `line` that is not a
+  whole number from 1; a value that holds any `@`-key but a plain `{"@path"}` binding.
+- **Drawn safely.** Control and format characters in text become spaces. Ids are drawn with an
+  `aside-` prefix, except the root, which keeps `root` (the catalog's rule), so they never clash with
+  the page's own keys. A `DiagramBlock` draws as its source,
+  never through `mermaid-ascii`, and at most 8 rows: past that, 7 rows and `… N more rows of the
+  diagram`. A `KeyValue` is cut the same way: at most 8 rows, past that 7 pairs and `… N more rows`.
+  None of the five components can make a Button that answers the gate.
+
+The mod's copy of these rules is held to the catalog and to `scripts/adlc-ui.mjs` by
+`tests/hooks/flightdeck-aside-parity.test.mjs` in the toolkit: the mod may be stricter, never looser.
+`tests/hooks/flightdeck-a2ui-parity.test.mjs` does the same for `apply` against the CLI's `fold`.
 
 ## Links
 
@@ -423,8 +536,14 @@ adlc-flightdeck/
   hooks/model.ts       pure helpers: phase rail, gate-card parser, story parser and fold-to-fit, tables, timeline, numbers
   hooks/vault.ts       pure readers: hot.md, records, notes[], artifacts per phase, history filters
   hooks/evidence.ts    pure readers: blast radius, task files, findings, acceptance, git's text, plan vs actual, pointers, consequences
+  hooks/surfaces.ts    pure builder: the band and page surfaces as A2UI messages, their layout arithmetic, Claude's note's rows
+  hooks/a2ui.ts        pure processor: apply(state, message) folds A2UI messages into surfaces
+  hooks/mapper.tsx     one adapter per catalog component: surfaces to engine elements, closures from ctx
+  hooks/aside.ts       pure, no imports: the checks on Claude's note (a copy of adlc-ui.mjs's rules)
+  hooks/theme.ts       no imports: the palette and the story's gutter, shared by the builder and the mapper
   types/index.d.ts     the $.state contract
   tests/               claude plugin test .
+  tests/golden/        0.11.0's drawn trees (never regenerated), capture.mjs, buttons.json and buttons.test.mjs
 ```
 
 `claude plugin validate .` · `claude plugin test .` · `tsc -p .` once the engine has laid the types.

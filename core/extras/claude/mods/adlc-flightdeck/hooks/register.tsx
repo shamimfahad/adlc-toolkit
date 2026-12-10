@@ -44,22 +44,29 @@ import { atom, read, update } from 'claude-code'
 import type { Hook, Register, RenderInput } from 'claude-code'
 
 import type {
-  FlightCount, FlightDeck, FlightDiff, FlightFuel, FlightFuelRow, FlightGateAsk, FlightGit, FlightHeight, FlightItem, FlightLane, FlightLayout, FlightOption,
-  FlightPicks, FlightReq, FlightRound, FlightRun, FlightSettings, FlightSince, FlightStripEntry, FlightSub, FlightTab, FlightTouched,
+  FlightAside, FlightBandState, FlightBlocked, FlightCount, FlightDeck, FlightDiff, FlightFuel, FlightFuelRow, FlightGateAsk, FlightGit, FlightHeight, FlightItem, FlightLane, FlightLayout, FlightOption,
+  FlightPicks, FlightReq, FlightRound, FlightRun, FlightSettings, FlightSince, FlightStripEntry, FlightSub, FlightTab,
   FlightTrail, FlightView, FlightViewed,
 } from '../types'
 import {
   EDITOR_PRESETS, absPath, acCheckOf, acceptanceOf, addFuel, asFuelRow, baseName, behaviourOf, blastRadius, bulletsOf,
-  consequences, criterionTitle, editorHref, findingsOf, plainMd, type Finding, gitPlan, hasPointer, knowledgeHits, mermaidFences, mergeTouched, parseLsTree, parseNameStatus,
-  parseNumstat, parsePorcelain, parseTask, pathKey, planVsActual, pointerSpans, rails, roundOf, rosterOf, severityRank,
-  sumFuel, summaryGaps, tiersOf, type PlanRow, type TaskDoc,
+  consequences, editorHref, findingsOf, plainMd, type Finding, gitPlan, hasPointer, knowledgeHits, mermaidFences, mergeTouched, parseLsTree, parseNameStatus,
+  parseNumstat, parsePorcelain, parseTask, pathKey, planVsActual, roundOf, rosterOf, severityRank,
+  sumFuel, type PlanRow, type TaskDoc,
 } from './evidence'
+import { apply, emptyState } from './a2ui'
+import { BUDGETS, checkAside, type AsideAtom } from './aside'
+import { C, glyphOf, mapSurface, type MapCtx } from './mapper'
 import {
-  COMPACT_TIMEOUT_MS, DEBRIEF_LABELS, ID_SRC, MERMAID_MAX_NODES, STORY_GATES, autoCompactApplies, bar, buildReq, clip, clipLeft, clock, describeTool, displayLabel, fitStory, gateNumber,
-  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, nodeCount, optionRows, parseDebrief, parseDispatch, parseGateCard, pulse, ringGlyph, rowCount, rowsOf, shortLabel, spinFrame,
-  splitFolder, storyGist, storyLines, tokens, typicalCost, wrapTo,
-  type ArtOf, type Debrief, type DebriefLabel, type DebriefReader, type FitSection, type PipelineState, type StoryRow, type TableCol,
+  COMPACT_TIMEOUT_MS, DEBRIEF_LABELS, ID_SRC, MERMAID_MAX_NODES, STORY_GATES, autoCompactApplies, bandState, bar, buildReq, clip, clock, describeTool, gateNumber,
+  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, nodeCount, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
+  splitFolder, tokens, typicalCost,
+  type ArtOf, type Debrief, type DebriefReader, type PipelineState,
 } from './model'
+import {
+  BAND_SURFACE, DEBRIEF_GUTTER, OPTION_KEYS, STORY_ALL, buildAside, buildBandHead, buildBandRow, buildPage, buildTodoPage, chipState, shortId, storySections,
+  type CardView, type EvidenceView, type GateLineView, type StorySec,
+} from './surfaces'
 import {
   age, artifactsFor, compactBrief, dateOf, filterItems, firstLine, hotFor, hotTail, notesFor, optionHead, optionsFromDecision, standardOptions, idOrder, flyingTarget,
   inFlight, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseNames, phaseOf, recordDecisionsFor, recordSectionsFor, replyFor, replyOf,
@@ -88,6 +95,8 @@ const layoutA = atom({ plugin: 'adlc-flightdeck', key: 'layout' } as const, { he
 // a turn can end with the work still running in a background agent, and the card must not offer the gate again meanwhile.
 const pendingA = atom({ plugin: 'adlc-flightdeck', key: 'pending' } as const, null as { req: string; at: number; marker?: number | null; started?: boolean } | null)
 const diffA = atom({ plugin: 'adlc-flightdeck', key: 'diff' } as const, null as FlightDiff | null)
+// 0.12.0: each open gate's `ui/aside.json` as scan() found it, with the marker it is checked against (REQ-004 TASK-009).
+const asideA = atom({ plugin: 'adlc-flightdeck', key: 'aside' } as const, {} as Record<string, FlightAside>)
 
 const LINGER_MS = 9000 // a landed lane stays on the live list this long
 const GATE_TICK_MS = 60_000 // while only gates wait, the clock the band draws moves this often
@@ -104,7 +113,6 @@ const NARROW_AT = 84 // default: band body columns below which chips shrink and 
 const STATUS_AT = 110 // band body columns from which each phase tab carries its one-line status
 const USAGE_EVERY_MS = 5000
 const AGENTS_EVERY_MS = 2000 // how long one `$.agent.list()` answer numbers the lanes
-const RING_W = 9 // the header ring at its widest, `● 100%`, and the ` · ` after it
 /**
  * Keys the pane binds. `Button.hotkey` takes one digit or one lowercase letter and refuses
  * anything else (claude-code types, ButtonProps.hotkey), so the plan's `[` / `]` and its
@@ -116,13 +124,7 @@ const RING_W = 9 // the header ring at its widest, `● 100%`, and the ` · ` af
 // 0.8.1: no digit on any band Button. A bare digit typed into an empty prompt presses a band Button keyed with it
 // (live on 2.1.318), so a digit key answers a gate by accident; a letter fires only once the band has focus.
 const KEYS = { mermaid: 'm', compose: 'c' } as const
-/**
- * The gate's options, by position on the open gate's page: a b d e f g i j. Positional, so the same option keeps
- * its key across redraws and two options never share one. It skips every other letter this mod binds or shows in
- * the same view: `c` (compose, on the review page beside the options), `m` (KEYS.mermaid), `h` / `s` (the narrow
- * header's history / settings labels, click-only). The narrow list home's rows carry no key.
- */
-const OPTION_KEYS = ['a', 'b', 'd', 'e', 'f', 'g', 'i', 'j']
+// The gate's options take their letters by position (OPTION_KEYS, surfaces.ts: the builder hands them out).
 const APPROVE_LIKE = /^(approve|fix|merge|ship|accept all)/i
 
 // One palette, theme keys only, so light and dark themes both hold.
@@ -143,7 +145,9 @@ const sev = (s: string) => (/crit/.test(s) ? 'error' : /major/.test(s) ? 'warnin
 
 // Module-local, rebuilt on reload; everything drawn lives in $.state.
 let vault: string | null = null
-let scanQueued = false
+const SCAN_LOST_MS = 5_000 // a queued scan this old was refused, not slow
+const scans = scanQueue(SCAN_LOST_MS) // queueScan's state: queued, since when, which queue
+let resuming = false // resumeGate in flight: one click, one run
 let since: FlightSince = {}
 const lastPhase = new Map<string, number>() // id → phase at the previous scan, so the pane follows a phase change
 const stateOf = new Map<string, PipelineState>() // id → pipeline-state.json as last read
@@ -160,6 +164,12 @@ let storiesBusy = false // drawStories is running: a scan meanwhile leaves its R
 let storiesNext: readonly FlightReq[] | null = null
 const MERMAID_CACHE_MAX = 200
 let busy = false // a main-loop turn is running: set on turn.start, cleared on its turn.complete ($.session.compact rejects mid-turn)
+// The band's `blocked` (plan v1.17 §3), one flag per cause, each with its own clear (REQ-004 ADV-007): the same turn.complete
+// that fails queues a scan 150 ms later, so one shared flag would be cleared by that scan before anyone saw it.
+let turnFailed = false // the main loop's last turn ended in an error or an abort; cleared by its next answered turn
+let faulted = false // ui.fault for this mod; cleared by the main loop's next answered turn
+let scanFailed = false // the last scan threw; cleared by the next good one
+let bandSeen = '' // the band state last logged, so the debug log has one line per change, not one per draw
 let usageSeen: { at: number; percent: number | null } = { at: 0, percent: null }
 // Agent numbers (#n): the place in `$.agent.list()`, worked out at draw. Never stored in state; a lane the list
 // dropped keeps the last number it was drawn with, dimmed. Self-contained: agentPlaces + laneNo + two call sites.
@@ -211,6 +221,26 @@ async function record($: Dollar, id: string): Promise<Record_ | null> {
   } catch { return null }
 }
 
+/**
+ * A REQ's `ui/aside.json` (the model's note, written by `adlc.mjs ui aside`) as aside.ts takes it: stat first, and a file
+ * over the byte budget is never read, only its size kept; a link or anything not a file is not read at all. Through the
+ * mtime cache, like every vault read. Only scan() calls it, and only for a REQ whose gate is open.
+ */
+async function asideFile($: Dollar, folder: string): Promise<AsideAtom | null> {
+  const path = `${folder}/ui/aside.json`
+  let st
+  try { st = await $.fs.stat(path) } catch { return null }
+  if (st.kind !== 'file' || st.isLink) return null
+  if (st.size > BUDGETS.asideBytesMax) return { oversize: st.size, mtime: st.mtimeMs }
+  const hit = textCache.get(path)
+  if (hit && hit.mtime === st.mtimeMs) return { text: hit.text, mtime: st.mtimeMs }
+  try {
+    const text = await $.fs.read(path)
+    textCache.set(path, { mtime: st.mtimeMs, text })
+    return { text, mtime: st.mtimeMs }
+  } catch { return null }
+}
+
 /** Every `tasks/TASK-*.md` of a REQ folder, parsed. */
 async function tasksOf($: Dollar, folder: string | null): Promise<TaskDoc[]> {
   if (!folder) return []
@@ -241,7 +271,18 @@ async function walk($: Dollar, root: string, rel: string, depth: number, out: Fo
   }
 }
 
+/** A vault scan that remembers whether it threw: the band is `blocked` until the next good one (ADV-007). */
 async function scan($: Dollar): Promise<void> {
+  try {
+    await scanVault($)
+    scanFailed = false
+  } catch (err) {
+    scanFailed = true
+    throw err
+  }
+}
+
+async function scanVault($: Dollar): Promise<void> {
   vault ??= await findVault($)
   if (!vault) return
   const found: Found[] = []
@@ -250,6 +291,7 @@ async function scan($: Dollar): Promise<void> {
   const reqs: FlightReq[] = []
   const items = new Map<string, FlightItem>()
   const asks: Record<string, FlightGateAsk> = {}
+  const asides: Record<string, FlightAside> = {}
   let sinceChanged = false
 
   for (const f of found) {
@@ -290,6 +332,9 @@ async function scan($: Dollar): Promise<void> {
       // 1.12: the marker carries the gate's options. Read through the mtime cache, capped; a 1.11 marker yields none.
       const text = await cached($, `${f.path}/.awaiting-approval`)
       if (text !== null) asks[id] = parseMarker(text.slice(0, MARKER_MAX))
+      // 0.12.0: the model's note for this gate; checked at render against this marker's raw text (aside.ts).
+      const aside = text !== null ? await asideFile($, f.path) : null
+      if (aside && text !== null) asides[id] = { ...aside, marker: text.slice(0, MARKER_MAX) }
     }
     const r = buildReq(f.name, st ?? {}, waitingSince !== null, waitingSince, Math.max(touchedAt, waitingSince ?? 0))
     if (active) {
@@ -314,6 +359,7 @@ async function scan($: Dollar): Promise<void> {
   const deck: FlightDeck = { vault, reqs, scannedAt: now }
   await update($, deckA, () => deck)
   await update($, gateA, () => asks) // a marker gone → its entry gone
+  await update($, asideA, () => asides) // so is its aside
   // A reply holds until its gate moves on: the marker rewritten (the next card) or gone. A reply whose turn never
   // started (dropped, the session restarted) lets go after 10 min.
   const pend = await read($, pendingA)
@@ -403,11 +449,13 @@ async function sprintFiles($: Dollar): Promise<string[]> {
   return out.sort().slice(-6)
 }
 
-/** Coalesces bursts of triggers into one scan. */
+/** Coalesces bursts of triggers into one scan (model.ts scanQueue: a refused timer, a throw, a lost queue). */
 function queueScan($: Dollar, delayMs = 150) {
-  if (scanQueued) return
-  scanQueued = true
-  $.clock.after(delayMs, () => { scanQueued = false; void scan($).catch(() => {}) })
+  scans.trigger({
+    now: () => $.clock.now(),
+    after: (ms, fn) => $.clock.after(ms, fn),
+    run: () => { void scan($).catch(() => {}) },
+  }, delayMs)
 }
 
 // ---------- git: asked, never told ----------
@@ -800,17 +848,47 @@ async function compactThenSend($: Dollar, r: FlightReq | null, reply: HeldReply 
   return res.ok
 }
 
-type Els = ReturnType<Dollar['ui']['resolve']>
+/** Why the band is blocked now: the first of its three causes that holds (ADV-007), or null. */
+const blockedBy = (): FlightBlocked | null => (turnFailed ? 'turn' : faulted ? 'fault' : scanFailed ? 'scan' : null)
 
-/** The header's context ring, `◔ 42%`: amber at or above *compact at*; a plain button, no key. Nothing while the percent is unknown. */
-function ringOf($: Dollar, els: Els, pct: number | null, compactAt: number, r: FlightReq | null) {
-  if (pct === null) return null
-  const { Button, Text } = els
-  return (
-    <Button key="ring" plain onPress={() => void pressRing($, r).catch(() => {})}>
-      <Text color={pct >= compactAt ? C.amber : undefined}>{`${ringGlyph(pct)} ${Math.round(pct)}%`}</Text>
-    </Button>
-  )
+/**
+ * The band's state for the REQ it shows (plan v1.17 §3), from what the render already read: the REQ (`gate`; `boundary`
+ * once phase 2–4's gate is cleared), review findings no pick has answered yet (`findings`), the live lanes and `busy`.
+ * The row draws the same in every state; a change of state is one line in the debug log.
+ */
+function bandOf($: Dollar, r: FlightReq | null, lanes: readonly FlightLane[], undecided: boolean): { state: FlightBandState; blocked: FlightBlocked | null } {
+  const blocked = blockedBy()
+  const state = bandState({
+    blocked: blocked !== null, gate: !!r?.waiting, findings: undecided,
+    lanesLive: lanes.filter(l => l.endedAt === null).length, busy,
+    boundary: !!r && r.phase >= 2 && r.phase <= 4 && stateOf.get(r.id)?.gateState === 'cleared',
+  })
+  const said = `band: ${state}${blocked ? ` (${blocked})` : ''}`
+  if (said !== bandSeen) { bandSeen = said; $.ui.log(said, { to: 'debug' }) }
+  return { state, blocked }
+}
+
+/** At review, a finding no pick has answered yet. */
+const undecidedOf = (r: FlightReq | null, findings: readonly Finding[], picks: Record<string, string> | undefined) =>
+  !!r && r.phase === 4 && findings.some(f => !picks?.[f.id])
+
+/** The command the row's `resume` runs for a REQ at its gate: `/bugfix` for a bug, `/proceed` otherwise; its args, the id. */
+const resumeOf = (r: FlightReq) => ({ command: r.kind === 'bug' ? 'bugfix' : 'proceed', args: r.id })
+
+/**
+ * The row's `resume`, pressed: runs `/proceed <id>` (or `/bugfix <id>`) as if typed, through `$.command.run` (the engine
+ * refuses a plugin's prompt that starts with `/`). The engine queues it until the session is idle; it rejects a name
+ * this session does not know (the ADLC commands not installed here) or a host's limit, and that is said, not swallowed.
+ */
+async function resumeGate($: Dollar, r: FlightReq): Promise<void> {
+  if (resuming) return // a second press while the first is in flight: one click, one run
+  resuming = true
+  const { command, args } = resumeOf(r)
+  try {
+    await $.command.run({ command, args })
+  } catch {
+    $.ui.toast(`/${command} ${args} did not run — type it in the prompt`)
+  } finally { resuming = false }
 }
 
 /**
@@ -1031,6 +1109,8 @@ export const register: Register = on => {
     } else {
       if (!id) {
         busy = false // the main loop's turn is over: compact can run
+        if (e.isAborted || e.reason === 'error') turnFailed = true
+        else if (e.reason === 'answer') { turnFailed = false; faulted = false } // only an answered turn clears them, never a scan
         await releasePending($, e.isAborted)
       }
       await burn($, null, null, amount, false)
@@ -1052,6 +1132,12 @@ export const register: Register = on => {
     queueScan($)
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  // ui.fault: something this mod drew failed on a surface. Observe only; the band is `blocked` until the next answered turn.
+  on('ui.fault', async ($, e, next) => {
+    faulted = true
+    return next(e)
+  })
 
   // ---------- spinner: say who the main loop is waiting on ----------
 
@@ -1088,7 +1174,7 @@ export const register: Register = on => {
     const lanes = await read($, lanesA)
     const now = (await read($, nowA)) || (await $.clock.now())
     const els = $.ui.resolve(e)
-    const { Box, Text, Button } = els
+    const { Box } = els
     const settings = { ...DEFAULTS, ...(await read($, settingsA)) }
     const pct = await contextPercent($) // the ring: every height, not only at a gate
     const busyLanes = lanes.filter(l => l.endedAt === null && (l.req === r.id || l.req === null)).length
@@ -1105,31 +1191,22 @@ export const register: Register = on => {
       ? pending?.req === r.id ? 'sent' : `gate: ${rec ? `${optionHead(rec.label)}?` : ask ? clip(ask, 28) : 'waiting on you'}`
       : [r.tasks.length > 0 && r.phase === 3 ? `${done}/${r.tasks.length} tasks` : '', busyLanes ? `${spinFrame(now)} ${busyLanes} flying` : ''].filter(Boolean).join(' · ')
     const open = () => void openOn($).catch(() => {})
-    const row = (
-      <Box flexDirection="row" justifyContent="space-between" paddingX={1} height={1} overflow="hidden">
-        <Box flexDirection="row" flexShrink={1} overflow="hidden">
-          <Button key="band-open" plain onPress={open}>
-            <Text color={r.waiting ? 'warning' : ACCENT} bold>✈ {r.id}</Text>
-            <Text> · {r.phaseName}</Text>
-            {status ? <Text color={r.waiting ? 'warning' : undefined} dimColor={!r.waiting}> · {status}</Text> : null}
-            <Text dimColor> · {flyingReqs.length} in flight</Text>
-            {atGate > 0 ? <Text color="warning"> · {atGate} at gate</Text> : null}
-          </Button>
-        </Box>
-        <Box flexDirection="row" flexShrink={0}>
-          {pct !== null ? <Text> </Text> : null}
-          {ringOf($, els, pct, settings.compactAt, r)}
-          {r.waiting && !seen && !e.props.isWorking && <Text> </Text>}
-          {r.waiting && !seen && !e.props.isWorking && (
-            <Button key={`resume-${r.id}`} plain label="resume"
-              onPress={() => void $.prompt.submit({ text: `/${r.kind === 'bug' ? 'bugfix' : 'proceed'} ${r.id}` })} />
-          )}
-          <Text> </Text>
-          <Button key="expand" plain label="⤢" onPress={open} />
-        </Box>
-      </Box>
-    )
-    return below ? <Box flexDirection="column">{row}{below}</Box> : row
+    // The row is the `band` surface: built, folded by the processor, drawn by the mapper (REQ-004, ADR-005).
+    const folder = r.phase === 4 ? folderOf.get(r.id) : undefined
+    const undecided = undecidedOf(r, folder ? findingsOf(await cached($, `${folder}/verification.md`)) : [], r.phase === 4 ? (await read($, picksA))[r.id] : undefined)
+    const surface = apply(emptyState(), buildBandRow({
+      ...bandOf($, r, lanes, undecided), pct, compactAt: settings.compactAt,
+      id: r.id, phaseName: r.phaseName, waiting: r.waiting, status, flying: flyingReqs.length, atGate,
+      // Resume only for a gate this session has no card for (see `seen`): /proceed re-emits it.
+      resume: r.waiting && !seen && !e.props.isWorking ? `/${resumeOf(r).command} ${resumeOf(r).args}` : null,
+    })).state.get(BAND_SURFACE)
+    const [row] = mapSurface(surface, els, {
+      open,
+      // 0.11.0 sent this as a prompt, which the engine refuses (a `/` text would run a command as the user): it never ran.
+      resume: () => void resumeGate($, r),
+      pressRing: () => void pressRing($, r).catch(() => {}),
+    }).nodes
+    return (below ? <Box flexDirection="column">{row as never}{below}</Box> : row) as never
   })
 
   // ---------- gate cards: GATE-PROTOCOL's text card, drawn as a card ----------
@@ -1323,10 +1400,8 @@ function laneNo(places: Map<string, number> | null, id: string): { n: number; dr
 //             then the phase's evidence, one titled block each, and at an open gate the options last: the summary, the
 //             options, the consequence of the recommended one and compact first (0.11.0, design-system principle 3).
 //             At `max` every row is one element, so the page is folded to fit the band by construction (model.ts fitStory).
+//             The evidence is built as Sections (surfaces.ts buildPage) and drawn by the mapper (REQ-004 TASK-007).
 // Called by the band's render hook when the height is open or max.
-
-/** The mockup's palette, as theme keys so light and dark themes both hold. */
-const C = { v: 'autoAccept', amber: 'warning', ok: 'success', link: 'suggestion', red: 'error', faint: 'inactive', dim: 'subtle' } as const
 
 // ----- the story (0.11.0): debrief.md, as core/skills/debrief.md writes it at every gate, drawn as the gate's body -----
 // Theme keys only, and never the mod's accent (`autoAccept`) inside the story: permission for its title, suggestion for
@@ -1336,43 +1411,6 @@ const C = { v: 'autoAccept', amber: 'warning', ok: 'success', link: 'suggestion'
 const DEBRIEF_DEPTH: Record<DebriefReader, string> = { cold: 'full story', warm: 'the delta', handover: 'files first' }
 const DEBRIEF_READER_TONE: Record<DebriefReader, string> = { cold: 'warning', warm: 'success', handover: 'permission' }
 const NO_DEBRIEF = 'no story here yet — each gate writes debrief.md (the working set is local to whoever ran the pipeline)'
-const DEBRIEF_GUTTER = 18 // the heads' column from 110 columns
-/** A pin in `view.story.open`: the reader pressed the collapsed `STORY · n sections ›` row — show the story, and scroll. */
-const STORY_ALL = 'story:all'
-const STORY_TONE = { ok: 'success', warn: 'warning', ask: 'warning', crit: 'error', plain: undefined } as const
-const STORY_ID = /\b(?:ADR-\d+|TASK-\d+|[CMm]\d+)\b/g
-
-/** A story line as spans with their theme keys: ✓ success, ⚠ and ? warning, critical error, pointers and ids suggestion. */
-function storySpans(line: string): { text: string; color?: string }[] {
-  const out: { text: string; color?: string }[] = []
-  for (const m of markSpans(plainMd(line))) {
-    if (m.tone !== 'plain') { out.push({ text: m.text, color: STORY_TONE[m.tone] }); continue }
-    for (const p of pointerSpans(m.text)) {
-      if (p.path !== undefined) { out.push({ text: p.text, color: C.link }); continue }
-      let last = 0
-      for (const x of p.text.matchAll(STORY_ID)) {
-        if ((x.index ?? 0) > last) out.push({ text: p.text.slice(last, x.index) })
-        out.push({ text: x[0], color: C.link })
-        last = (x.index ?? 0) + x[0].length
-      }
-      if (last < p.text.length) out.push({ text: p.text.slice(last) })
-    }
-  }
-  return out
-}
-
-type Gaps = { mentioned: number; total: number; named: string; missed: string }
-/** How many changed files the summary names (`names 1 of 3 files`) and the ones it never names, by summaryGaps' rule (evidence.ts). */
-function gapsOf(summary: string, rows: PlanRow[]): Gaps | null {
-  const total = rows.filter(r => r.touched).length
-  if (!total) return null
-  const { mentioned, missed } = summaryGaps(summary, rows)
-  return {
-    mentioned: mentioned.length, total,
-    named: `names ${mentioned.length} of ${total} file${total === 1 ? '' : 's'}`, missed: missed.length ? `not mentioned: ${missed.map(baseName).join(', ')}` : '',
-  }
-}
-
 async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' | 'max', below: unknown = null) {
   const deck = await read($, deckA)
   const items = await read($, itemsA)
@@ -1440,6 +1478,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const allFindings = findingsOf(verification).sort((a, b) => severityRank(a.severity) - severityRank(b.severity))
   const needCall = (f: Finding) => f.needsDecision || !!f.disagreement
   const reviewNeeds = { total: allFindings.length, calls: allFindings.filter(needCall).length }
+  const band = bandOf($, live, lanes, undecidedOf(live, allFindings, picks))
 
   // Phase states for a REQ with no live state (a record): everything done.
   const phases = live?.phases ?? names.map((name, i) => ({ n: i + 1, name, state: 'done' as const }))
@@ -1449,7 +1488,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const Cell = ({ w, children }: { w: number; children?: unknown }) => <Box width={w} flexShrink={0}>{children as never}</Box>
   const dim = (s: string) => <Text dimColor>{s}</Text>
   const faint = (s: string) => <Text color={C.faint}>{s}</Text>
-  const rule = () => <Text color={C.faint}>{'─'.repeat(W)}</Text>
   /** A titled block: the title bold and dim, its count faint, the body two columns in. */
   const Sec = (title: string, count: string | null, ...children: unknown[]) => (
     <Box flexDirection="column" marginTop={1}>
@@ -1457,8 +1495,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       <Box flexDirection="column" paddingLeft={2}>{children as never}</Box>
     </Box>
   )
-  const glyphOf = (state: string) =>
-    state === 'done' ? { g: '✓', c: C.ok } : state === 'gate' ? { g: '●', c: C.amber } : state === 'now' ? { g: '○', c: C.link } : state === 'abort' ? { g: '×', c: C.red } : { g: '○', c: C.faint }
 
   /** A path as a link that opens the editor at a line; on a surface whose links are https-only, a button that runs `code -g`. */
   /** `key` is the caller's, unique to where the link stands (0.8.1: one path in two blocks no longer shares a key). */
@@ -1469,50 +1505,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return <Button key={`ref-${key}`} plain label={text}
       onPress={() => void $.process.run(['code', '-g', `${abs}:${line ?? 1}`], { timeoutMs: 8000 }).catch(() => {})} />
   }
-  /**
-   * A list row's path, clipped to `room`; while the pointer rests on it, a card above shows the whole
-   * path. A desktop's button clips its own label, so there the card is drawn for every path.
-   */
-  const pathCell = (scope: string, path: string, room: number) => {
-    const shown = clip(path, room)
-    return (
-      <Box key={`${scope}path-${pathKey(path)}`} flexGrow={1}>
-        <Box flexGrow={1} overflow="hidden">{ref(`${scope}${pathKey(path)}`, path, undefined, shown)}</Box>
-        {shown === path && isTerminal ? null : (
-          <Box position="absolute" top={-3} left={0} width={path.length + 4} display="none" hover={{ display: 'flex' }}
-            borderStyle="round" borderColor={C.faint} paddingX={1}>
-            <Text>{path}</Text>
-          </Box>
-        )}
-      </Box>
-    )
-  }
-  /** `+12 −3`, `new`, `deleted`; pressed, the file's diff (which marks it viewed). */
-  const diffCell = (scope: string, t: FlightTouched | null, path: string) => {
-    if (!t) return faint('—')
-    const body = t.status === '?' || (t.status === 'A' && !t.add) ? [<Text color={C.ok}>new</Text>]
-      : t.status === 'D' ? [<Text color={C.red}>deleted</Text>]
-      : [<Text color={C.ok}>+{t.add}</Text>, <Text> </Text>, <Text color={C.red}>−{t.del}</Text>]
-    return <Button key={`${scope}diff-${pathKey(path)}`} plain onPress={() => void openDiff($, reqId ?? '', path).catch(() => {})}>{body as never}</Button>
-  }
-  /** ◉ viewed (the blob still matches), ~ changed since, ○ not yet; pressed, toggles the mark. */
-  const viewedMark = (scope: string, path: string) => {
-    const k = pathKey(path)
-    const hash = g?.hashes[k]
-    const mark = marks?.[k]
-    const seen = !!mark && mark === hash
-    const stale = !!mark && !seen
-    return (
-      <Button key={`${scope}seen-${k}`} plain onPress={() => void (seen ? unmarkViewed($, reqId ?? '', path) : markViewed($, reqId ?? '', path, hash))}>
-        <Text color={seen ? C.ok : stale ? C.amber : C.faint}>{seen ? '◉' : stale ? '~' : '○'}</Text>
-      </Button>
-    )
-  }
-
   // ----- level 1: ✈ the in-flight REQs as chips, then history · settings · ⤢/⤡ · × -----
-  /** `REQ-sf-034` → `034`: what a chip keeps when narrow. */
-  const shortId = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id
-  const chipState = (s: FlightStripEntry) => (s.ended === 'cancelled' ? 'abort' : s.ended ? 'done' : s.waiting ? 'gate' : s.here ? 'now' : 'todo')
   /** Brings one of this plugin's elements into the band's window once the redraw that drew it has landed. */
   const scrollTo = (key: string) => $.clock.after(80, () => { void $.ui.scroll({ to: { key }, block: 'center' }).catch(() => {}) })
   /** The REQs in flight, by ID number; the one shown rides along even when it is not in flight (opened from history). */
@@ -1529,68 +1522,30 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     go('reqs')
     if (reqId) scrollTo(`reqs-${reqId}`)
   }
-  const level1 = () => {
-    const all = inFlightAll()
-    // A chip never shrinks (a squeezed chip wraps its label down the rows): as many as fit the width, the selected one
-    // always among them, then `+n more` — which opens the whole list.
-    const label = (s: FlightStripEntry) => (narrow ? shortId(s.id) : `${s.id} ${s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}`)
-    const room = W - 2 - (narrow ? 14 : 30) - (usagePct !== null ? RING_W : 0) - (narrow ? 7 : 12) // ✈, the right-hand controls (the ring too), the `+n more ▾` chip
-    const widthOf = (s: FlightStripEntry) => label(s).length + 4
-    const sel = Math.max(0, all.findIndex(s => s.id === reqId))
-    let start = 0
-    const fits = (from: number) => { let w = 0, n = 0; for (let i = from; i < all.length; i++) { w += widthOf(all[i] as FlightStripEntry); if (w > room && n > 0) break; n++ } return n }
-    while (start < sel && sel >= start + fits(start)) start++
-    const shown = all.slice(start, start + fits(start))
-    const hidden = all.length - shown.length
-    const onPhases = typeof view.tab === 'number'
-    const navOn = (t: 'history' | 'settings') => view.tab === t
-    const nav = (t: 'history' | 'settings') => () => {
-      if (navOn(t)) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab, true); return }
-      go(t)
-      if (t === 'history' && reqId) scrollTo(`hist-${reqId}`)
-    }
-    return (
-      <Box flexDirection="row" justifyContent="space-between">
-        <Box flexDirection="row" flexShrink={1} overflow="hidden">
-          <Box flexShrink={0} marginRight={1}>
-            <Button key="fly" plain onPress={flyNow}><Text color={C.v}>✈</Text></Button>
-          </Box>
-          {shown.map(s => {
-            const { g: glyph, c } = glyphOf(chipState(s))
-            const cur = onPhases && s.id === reqId
-            return (
-              <Box flexDirection="row" flexShrink={0} marginRight={1}>
-                <Button key={`strip-${s.id}`} plain dimColor={!cur} onPress={() => { if (s.here) pickReq(s.id) }}>
-                  <Text color={cur ? C.v : undefined} bold={cur}>{narrow ? shortId(s.id) : s.id}</Text>
-                  <Text color={c}> {glyph}</Text>
-                  {narrow ? null : <Text color={cur ? C.v : undefined}> {s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}</Text>}
-                </Button>
-              </Box>
-            )
-          })}
-          {hidden > 0 || view.tab === 'reqs' ? (
-            <Box flexShrink={0}>
-              <Button key="strip-more" plain dimColor={view.tab !== 'reqs'} onPress={toggleReqs}>
-                <Text color={view.tab === 'reqs' ? C.v : undefined}>{hidden > 0 ? `+${hidden}${narrow ? '' : ' more'}` : 'all'} {view.tab === 'reqs' ? '▴' : '▾'}</Text>
-              </Button>
-            </Box>
-          ) : null}
-          {all.length === 0 ? dim('nothing in flight') : null}
-        </Box>
-        <Box flexDirection="row" flexShrink={0}>
-          {ringOf($, els, usagePct, settings.compactAt, ringReq)}
-          {usagePct !== null ? faint(' · ') : null}
-          <Button key="tab-history" plain label={narrow ? 'h' : 'history'} dimColor={!navOn('history')} onPress={nav('history')} />
-          {faint(' · ')}
-          <Button key="tab-settings" plain label={narrow ? 's' : 'settings'} dimColor={!navOn('settings')} onPress={nav('settings')} />
-          {faint(' · ')}
-          <Button key="size" plain label={height === 'max' ? '⤡' : '⤢'} onPress={() => void setHeight($, height === 'max' ? 'open' : 'max').catch(() => {})} />
-          {faint(' · ')}
-          <Button key="collapse" plain label="×" onPress={() => void setHeight($, 'band').catch(() => {})} />
-        </Box>
-      </Box>
-    )
+  /** history and settings: open the tab, or back to the REQ's phases when it is already open. */
+  const navTo = (t: 'history' | 'settings') => {
+    if (view.tab === t) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab, true); return }
+    go(t)
+    if (t === 'history' && reqId) scrollTo(`hist-${reqId}`)
   }
+  /**
+   * The cockpit's head, the `band` surface at open and max: level 1 (✈, the chips, `+n more`, the ring, history ·
+   * settings · ⤢/⤡ · ×), then the phase tabs (`tabs`), the narrow list home (`list`) or a rule (null). Built, folded by
+   * the processor and drawn by the mapper (REQ-004, ADR-005); its rows go into the frame one by one.
+   */
+  const head = (phaseForm: 'tabs' | 'list' | null) => mapSurface(apply(emptyState(), buildBandHead({
+    ...band, pct: usagePct, compactAt: settings.compactAt,
+    height, width: W, narrow, strip: inFlightAll(), reqId, tab: view.tab,
+    phaseForm, current: tabN, onPage: view.sub.kind === 'page', statusLines,
+    // A status line is worked out only where one is drawn: each list-home row, and the tabs from 110 columns.
+    phases: phases.map(p => ({ n: p.n, name: p.name, state: p.state, status: phaseForm === 'list' || (phaseForm === 'tabs' && statusLines) ? statusOf(p.n, p.state) : '' })),
+  })).state.get(BAND_SURFACE), els, {
+    pressRing: () => void pressRing($, ringReq).catch(() => {}),
+    pick: pickReq, fly: flyNow, more: toggleReqs, nav: navTo,
+    size: () => void setHeight($, height === 'max' ? 'open' : 'max').catch(() => {}),
+    collapse: () => void setHeight($, 'band').catch(() => {}),
+    go: n => go(n as FlightTab),
+  }).nodes
 
   /** `+n more`, opened: every REQ in flight by ID number, the one shown marked; a row opens that REQ's phases. */
   const reqsPage = () => {
@@ -1639,7 +1594,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   /** `2026-10-22T14:05…` or `2026-10-22 14:05` → `10-22 14:05`. */
   const when = (at: string) => { const m = /\d{4}-(\d\d-\d\d)[T ](\d\d:\d\d)/.exec(at); return m ? `${m[1]} ${m[2]}` : clip(at, 16) }
 
-  // ----- level 2, wide: the five phase tabs, each with its one-line status from 110 columns, then a rule -----
+  // ----- level 2: the five phase tabs, each with its one-line status from 110 columns (the head's PhaseStrip) -----
   const statusOf = (n: number, state: string) => {
     if (state === 'todo') {
       const prev = phases[n - 2]
@@ -1653,86 +1608,17 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       waiting: state === 'gate' && live?.waitingSince != null ? clock(now - live.waitingSince) : null,
     })
   }
-  const tabs = () => {
-    const cellW = Math.floor(W / 5)
-    return (
-      <Box flexDirection="column">
-        <Box flexDirection="row">
-          {phases.map(p => {
-            const { g: glyph, c } = glyphOf(p.state)
-            const sel = p.n === tabN && view.sub.kind === 'page'
-            return (
-              <Box width={cellW} flexShrink={0} paddingRight={2}>
-                <Button key={`tab-${p.n}`} plain dimColor={!sel} onPress={() => go(p.n as FlightTab)}>
-                  <Text color={sel ? C.v : undefined} underline={sel}>{p.n} {p.name}</Text>
-                  <Text color={c}> {glyph}</Text>
-                </Button>
-              </Box>
-            )
-          })}
-        </Box>
-        {statusLines ? (
-          <Box flexDirection="row">
-            {phases.map(p => (
-              <Box width={cellW} flexShrink={0} paddingRight={2}>
-                <Text color={p.n === tabN ? C.dim : C.faint} wrap="truncate">{statusOf(p.n, p.state) || ' '}</Text>
-              </Box>
-            ))}
-          </Box>
-        ) : null}
-        {rule()}
-      </Box>
-    )
-  }
-
-  // ----- level 2, narrow: the list home — one row per phase with its status line; the page opens in its place -----
-  const listHome = () => (
-    <Box flexDirection="column">
-      {phases.map(p => {
-        const { g: glyph, c } = glyphOf(p.state)
-        return (
-          <Box flexDirection="row">
-            <Cell w={14}>
-              <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
-                onPress={() => go(p.n as FlightTab)}>
-                <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
-              </Button>
-            </Cell>
-            <Cell w={2}><Text color={c}>{glyph}</Text></Cell>
-            <Text color={C.faint} wrap="truncate">{statusOf(p.n, p.state)}</Text>
-          </Box>
-        )
-      })}
-    </Box>
-  )
 
   // ----- the gate page: every row a one-row element, so its height is known by construction (D8) -----
   /** One row of text the engine never wraps. */
   const one = (s: unknown, color?: string) => <Text color={color} wrap="truncate-end">{s as never}</Text>
-  /** `text` pre-wrapped to `w` columns, one row each. */
-  const para = (text: string, w: number, color?: string) => wrapTo(plainMd(text), w).map(l => one(l, color))
-  /**
-   * An evidence block: a titled section whose body is one-row elements (or `el` drawn as is, `rows` tall), its gist
-   * for the folded row, and how late it folds (`keep`: FILES and FINDINGS — the interactive grids — last).
-   */
-  type Block = { key: string; title: string; count: string | null; body: unknown[]; gist?: string; keep?: number; el?: unknown; rows?: number }
-  const KEEP = { grid: 95, breath: 90, why: 80, story: 50, evidence: 30 } as const
-  const blk = (key: string, title: string, count: string | null, body: unknown[], o: Partial<Block> = {}): Block =>
-    ({ key, title, count, body: body.filter(x => x !== null && x !== undefined && x !== false && x !== ''), ...o })
-  /** Sec's rows: its blank row, its title, its body. */
-  const blockRows = (b: Block) => b.rows ?? 2 + b.body.length
-  const drawBlock = (b: Block) => b.el ?? Sec(b.title, b.count, ...b.body)
-  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-
   // ----- GATE: the line first on every page; the options last (design-system principle 3) -----
   /**
-   * The gate's options, `a: fix all (recommended)`, the recommended one in the accent; from 110 columns inline (a
-   * wrapping row), below it stacked one per row with each one's consequence (the DebriefNarrow board); then the
-   * recommended one's consequence (inline only) and `[ ⟳ compact first ]` with the context fill. An option that
-   * takes an argument (`fix <ids>`, `revise <what>`) fills the prompt with its head for you to finish. Returns
-   * its rows by construction; the floor rule (D8) may drop the compact row and then the summary.
+   * The open gate's card as the render reads it (the builder lays it out, the GateCard adapter draws it), and `choose`,
+   * what pressing an option does (ctx.choose). An option that takes an argument (`fix <ids>`, `revise <what>`) fills
+   * the prompt with its head for you to finish.
    */
-  const gateCard = (c: PhaseCtx, { dropCompact = false, dropSummary = false }: { dropCompact?: boolean; dropSummary?: boolean } = {}): { el: unknown; rows: number } | null => {
+  const gateOf = (c: PhaseCtx): { card: CardView; choose: (o: FlightOption) => void } | null => {
     if (!live) return null
     const { options, source } = optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase)
     const v = viewedOf(g, marks)
@@ -1748,8 +1634,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const hotCtx = pct !== null && pct >= settings.compactAt
     const compactFirst = !!layout.compactFirst
     const dimAll = busy
-    const accent = C.v
-    const stacked = !wideStory
     const choose = (o: FlightOption) => {
       if (dimAll || pending) return
       if (o.needsArg) { void $.prompt.fill({ text: `${optionHead(o.label)} `, mode: 'replace' }).catch(() => {}); return }
@@ -1767,65 +1651,15 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
         await sendReply($, live, text, options)
       })().catch(() => {})
     }
-    const recI = Math.max(0, options.findIndex(o => o.recommended))
-    const shownCons = options[recI]
-    const labelOf = (o: FlightOption) => `${o.label}${o.recommended ? ' (recommended)' : ''}`
-    const summaryRows = summary && !dropSummary ? para(summary, W - 2) : []
-    const optionEls = options.map((o, i) => {
-      const hotkey = gateOnScreen ? OPTION_KEYS[i] : undefined
-      // Keyed by the option's head (its identity at this gate, not its changing text); a head two options share gets its place.
-      const head = optionHead(o.label)
-      const optKey = options.findIndex(x => optionHead(x.label) === head) === i ? `opt-${head}` : `opt-${head}-${i}`
-      const btn = (
-        <Button key={optKey} plain {...(hotkey ? { hotkey } : {})} dimColor={dimAll || !!pending} onPress={() => choose(o)}>
-          <Text color={o.recommended ? accent : undefined} wrap="truncate-end">{labelOf(o)}{stacked && o.consequence ? <Text color={C.dim}>  → {o.consequence}</Text> : null}</Text>
-        </Button>
-      )
-      return stacked ? btn : <Box marginRight={2} flexShrink={0}>{btn}</Box>
-    })
-    const optRows = options.length === 0 ? 1 : stacked ? options.length : optionRows(options.map(labelOf), W - 2, gateOnScreen)
-    const consRow = !stacked && shownCons?.consequence
-      ? <Text color={C.dim} wrap="truncate-end"><Text color={C.faint}>{gateOnScreen && OPTION_KEYS[recI] ? `${OPTION_KEYS[recI]} ` : ''}→</Text> {shownCons.consequence}</Text> : null
-    const sourceRow = source === 'standard' ? one('the phase’s standard options — this gate’s marker lists none', C.dim) : null
-    const compactRow = mode !== 'never' && options.length && !dropCompact ? (
-      <Box flexDirection="row">
-        <Box flexShrink={0}>
-          <Button key="compact-first" plain dimColor={dimAll || (mode === 'suggest' && !hotCtx && !compactFirst)}
-            onPress={() => void update($, layoutA, l => ({ ...l, compactFirst: !l.compactFirst })).catch(() => {})}>
-            <Text color={C.faint}>[</Text><Text color={compactFirst ? accent : undefined}>⟳ compact first</Text><Text color={C.faint}>]</Text>
-          </Button>
-        </Box>
-        <Box flexShrink={1} overflow="hidden">
-          <Text color={C.dim} wrap="truncate-end">
-            {'  '}{pct !== null ? <Text>context <Text color={hotCtx ? C.amber : undefined}>{Math.round(pct)}%</Text> · </Text> : null}
-            {mode === 'suggest' && hotCtx ? 'compacting first is suggested; ' : ''}compacting keeps the gate decision and open finding IDs{busy ? ' · Claude is working' : ''}
-          </Text>
-        </Box>
-      </Box>
-    ) : null
-    const rows = summaryRows.length + optRows + (consRow ? 1 : 0) + (sourceRow ? 1 : 0) + (compactRow ? 1 : 0)
-    return {
-      rows,
-      el: (
-        <Box flexDirection="column" paddingLeft={2}>
-          {summaryRows as never}
-          {options.length === 0 ? one('no options captured — reply in the prompt (approve · revise <what> · abort)', C.dim)
-            : stacked ? <Box flexDirection="column">{optionEls as never}</Box> : <Box flexDirection="row" flexWrap="wrap">{optionEls as never}</Box>}
-          {consRow}
-          {sourceRow}
-          {compactRow}
-        </Box>
-      ),
-    }
+    return { card: { options, source, summary, mode, pct, hotCtx, compactFirst, busy, pending: !!pending, hotkeys: gateOnScreen }, choose }
   }
 
-  /** The GATE line — awaiting, sent, cleared, in progress or not reached. One row; `tail` (the floor rule's word) ends it. */
-  const gateLine = (c: PhaseCtx, tail = '') => {
+  /** The GATE line — awaiting, sent, cleared, in progress or not reached: its glyph, tone and text (the GateCard adapter draws it). */
+  const gateLineOf = (c: PhaseCtx): GateLineView => {
     const st_ = c.p?.state ?? 'todo'
     const rounds = gateRounds(c)
     const last = rounds[rounds.length - 1]
-    const line = (glyph: string, color: string, text: string) =>
-      <Text wrap="truncate-end"><Text bold>GATE</Text> <Text color={color}>{glyph}</Text> <Text color={st_ === 'gate' ? undefined : C.dim}>{text}</Text>{tail ? <Text color={C.amber}>{tail}</Text> : null}</Text>
+    const line = (glyph: string, color: string, text: string): GateLineView => ({ glyph, color, text, current: st_ === 'gate' })
     if (st_ === 'gate' && live) {
       if (pending?.req === live.id) {
         const v = viewedOf(g, marks)
@@ -1840,38 +1674,14 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return line('○', C.faint, prev ? `not reached — opens after ${prev} clears` : 'not reached')
   }
 
-  /** While a phase is in progress: the agents flying for it, what each is doing. */
-  const soFar = (c: PhaseCtx): Block | null => {
+  /** While a phase is in progress: the agents flying for it, what each is doing (the builder's SO FAR, AgentCard compact). */
+  const soOf = (c: PhaseCtx) => {
     const flying = lanes.filter(l => l.req === reqId && l.endedAt === null && (l.phase === c.phase || live?.phase === c.n))
     const tasks = live?.tasks ?? []
-    const done = tasks.filter(t => isLanded(t.status)).length
-    if (!flying.length && !(c.n === 3 && tasks.length)) return null
-    return blk('SO FAR', 'SO FAR', c.n === 3 && tasks.length ? `${done}/${tasks.length} tasks` : null, [
-      ...flying.map(l => (
-        <Text wrap="truncate-end"><Text color={C.link}>{spinFrame(now)}</Text> {numOf(l.id)}{l.agent}{l.task ? ` · ${l.task}` : ''} <Text color={C.faint}>· {clock(now - l.startedAt)} ·</Text> {l.doing}</Text>
-      )),
-      flying.length ? null : one('no agent flying right now', C.dim),
-    ])
-  }
-
-  // ----- the five pages' evidence, as blocks -----
-  const BW = W - 2 // a block's body: two columns in
-
-  const acRows = (rows: { text: string }[]) => rows.flatMap((r, i) => wrapTo(plainMd(criterionTitle(r.text)), BW - 5).map((l, j) => (
-    <Box flexDirection="row"><Cell w={2}>{j ? <Text> </Text> : faint('·')}</Cell><Cell w={3}>{j ? <Text> </Text> : faint(String(i + 1))}</Cell><Box flexGrow={1}>{one(l)}</Box></Box>
-  )))
-
-  const specPage = async (): Promise<Block[]> => {
-    const md = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug.md' : 'requirement.md'}`) : null
-    const ac = acceptanceOf(md)
-    const beh = behaviourOf(md)
-    const behRows = (label: string, lines: string[]) => lines.flatMap(l => wrapTo(plainMd(l), BW - 7)).map((l, j) => (
-      <Box flexDirection="row"><Cell w={7}>{j ? <Text> </Text> : faint(label)}</Cell><Box flexGrow={1}>{one(l)}</Box></Box>
-    ))
-    return [
-      ...(beh.today.length || beh.after.length ? [blk('BEHAVIOUR', 'BEHAVIOUR', null, [...behRows('today', beh.today), ...behRows('after', beh.after)], { gist: 'today → after' })] : []),
-      blk('ACCEPTANCE CRITERIA', 'ACCEPTANCE CRITERIA', String(ac.length), ac.length ? acRows(ac) : [one(md ? 'none written' : 'no requirement on disk yet', C.dim)], { gist: `${ac.length} criteria` }),
-    ]
+    return {
+      n: c.n, tasks: { done: tasks.filter(t => isLanded(t.status)).length, total: tasks.length },
+      lanes: flying.map(l => ({ spin: spinFrame(now), num: laneNo(places, l.id), agent: l.agent, task: l.task ?? '', clock: clock(now - l.startedAt), doing: l.doing })),
+    }
   }
 
   /** YOU SAID: the predict ask's answer from the vault trail (`c.rounds`; the mod's own store only where the vault has none). */
@@ -1882,210 +1692,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     if (/^skip\b/i.test(p)) return { text: 'skipped — straight to the design', tone: C.dim }
     return { text: p }
   }
-
-  const architectPage = async (c: PhaseCtx): Promise<Block[]> => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const tiers = tiersOf(tasks)
-    const predict = predictText(c)
-    const approach = (sectionOf(arch ?? '', 'Approach') ?? sectionOf(arch ?? '', 'Overview') ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).map(plainMd).join(' ')
-    const saidLines = (w: number) => para(predict.text, w, predict.tone)
-    const foundLines = (w: number) => approach ? para(clip(approach, 600), w) : [one(arch ? 'no Approach section' : 'no architecture on disk yet', C.dim)]
-    const taskBlock = blk('TASKS', 'TASKS', tasks.length ? `${tasks.length} · ${tiers.length} tier${tiers.length === 1 ? '' : 's'}${tiers.some(t => t.length > 1) ? ` · ${Math.max(...tiers.map(t => t.length))} parallel lanes` : ''}` : '0', [
-      tasks.length === 0 ? one('no task files yet', C.dim) : null,
-      ...rails(tiers).map(r => {
-        const status = live?.tasks.find(t => t.id === r.task.id)?.status ?? r.task.status
-        const tone = isLanded(status) ? C.ok : /fail|block/.test(status) ? C.red : /progress/.test(status) ? C.link : C.faint
-        return (
-          <Box flexDirection="row">
-            <Cell w={7}>{faint(r.rail)}</Cell>
-            <Cell w={10}><Button key={`task-${r.task.id}`} plain onPress={() => sub({ kind: 'doc', path: `${folder}/tasks/${r.task.id}.md`, title: r.task.id })}><Text color={tone}>{r.task.id}</Text></Button></Cell>
-            <Box flexGrow={1}><Text wrap="truncate-end">{plainMd(r.task.title || r.task.goal)}</Text></Box>
-          </Box>
-        )
-      }),
-    ], { gist: `${tasks.length} task${tasks.length === 1 ? '' : 's'}` })
-    // Two columns from 110 (the design system's width regime), stacked below.
-    if (e.props.bodyColumns < STATUS_AT) {
-      return [
-        blk('YOU SAID', 'YOU SAID', null, saidLines(BW), { gist: predict.text }),
-        blk('CLAUDE FOUND', 'CLAUDE FOUND', null, foundLines(BW), { gist: approach || 'the Approach' }),
-        taskBlock,
-      ]
-    }
-    const leftW = Math.floor(W / 2) - 2
-    const left = saidLines(leftW - 2), right = foundLines(W - leftW - 3 - 2)
-    return [
-      {
-        key: 'YOU SAID', title: 'YOU SAID · CLAUDE FOUND', count: null, body: [], gist: predict.text, rows: 2 + Math.max(left.length, right.length),
-        el: (
-          <Box flexDirection="row">
-            <Box width={leftW} flexShrink={0} marginRight={3} flexDirection="column">{Sec('YOU SAID', null, ...left)}</Box>
-            <Box flexGrow={1} flexDirection="column">{Sec('CLAUDE FOUND', null, ...right)}</Box>
-          </Box>
-        ),
-      },
-      taskBlock,
-    ]
-  }
-
-  /** `TASK-003` → `T3`. */
-  const tShort = (id: string) => `T${Number(/(\d+)$/.exec(id)?.[1] ?? 0) || id}`
-
-  const implementPage = async (): Promise<Block[]> => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const rows = planVsActual(blastRadius(arch), tasks, g?.touched ?? []).filter(r => r.touched)
-    const v = viewedOf(g, marks)
-    const fit = Math.max(0, Math.floor((W - 2 - 3 - 28 - 12) / 4))
-    const cols = tasks.slice(0, fit)
-    const sorted = rows.slice().sort((a, b) => (a.tasks.length ? 0 : 1) - (b.tasks.length ? 0 : 1) || (a.tasks[0] ?? '').localeCompare(b.tasks[0] ?? '') || a.path.localeCompare(b.path))
-    const count = `${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${rows.length} file${rows.length === 1 ? '' : 's'} · viewed ${v.n}/${v.m}${v.stale.length ? ` · ${v.stale.length} changed since viewed` : ''}`
-    return [
-      blk('FILES', 'FILES', count, [
-        g && g.checkedOut === false ? one(`committed only — ${g.tip} is not checked out here`, C.amber) : null,
-        !g ? one('asking git…', C.dim) : g.error ? one(g.error, C.red) : rows.length === 0 ? one('the tree matches the base', C.dim) : (
-          <Box flexDirection="row">
-            <Cell w={3}><Text> </Text></Cell>
-            <Box flexGrow={1}>{faint('file')}</Box>
-            {cols.map(t => <Cell w={4}>{faint(tShort(t.id))}</Cell>)}
-            <Cell w={12}>{faint('diff')}</Cell>
-          </Box>
-        ),
-        ...sorted.map(r => (
-          <Box flexDirection="row">
-            <Cell w={3}>{viewedMark('', r.path)}</Cell>
-            {pathCell('files-', r.path, W - 20 - cols.length * 4)}
-            {cols.map(t => <Cell w={4}><Text color={r.tasks.includes(t.id) ? C.link : C.faint}>{r.tasks.includes(t.id) ? '●' : '·'}</Text></Cell>)}
-            <Cell w={12}>{diffCell('', r.touched, r.path)}</Cell>
-          </Box>
-        )),
-        rows.length ? <Text color={C.faint} wrap="truncate-end">{`◉ viewed  ○ not yet  ~ changed since${tasks.length > cols.length ? ` · ${tasks.length - cols.length} more task columns at a wider width` : ''}`}</Text> : null,
-      ], { keep: KEEP.grid, gist: count }),
-    ]
-  }
-
-  const reviewPage = async (c: PhaseCtx): Promise<Block[]> => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const rows = planVsActual(blastRadius(arch), tasks, g?.touched ?? [])
-    const ac = acCheckOf(verification)
-    const met = ac.filter(a => a.status === 'pass').length
-    const reply = (() => {
-      const by: Record<string, string[]> = { fix: [], accept: [], defer: [] }
-      for (const [id, d] of Object.entries(picks)) by[d]?.push(id)
-      return ['fix', 'accept', 'defer'].filter(k => by[k]?.length).map(k => `${k} ${by[k]?.join(',')}`).join(' · ')
-    })()
-    const setPick = (id: string, cur: string | undefined) =>
-      void update($, picksA, p => ({ ...p, [reqId ?? '']: { ...(p[reqId ?? ''] ?? {}), [id]: (cur === 'fix' ? 'accept' : cur === 'accept' ? 'defer' : 'fix') as 'fix' | 'accept' | 'defer' } }))
-    const sevTone = (s: string) => (/crit|major/.test(s) ? C.red : /minor/.test(s) ? C.amber : C.faint)
-    const wW = Math.min(26, Math.floor(W * 0.24))
-    const ordered = [...allFindings.filter(needCall), ...allFindings.filter(f => !needCall(f))]
-    /** A finding's rows: the grid row with the text's first line, then the text and any split pre-wrapped under it. */
-    const findingRows = (f: Finding): unknown[] => {
-      const m = /^(.*?):(\d+)/.exec(f.where)
-      const where = f.where ? (m ? ref(`find-${f.id}`, m[1] ?? f.where, Number(m[2]), clip(f.where, wW - 2)) : ref(`find-${f.id}`, f.where, undefined, clip(f.where, wW - 2))) : faint('—')
-      const picked = picks[f.id]
-      const pickLabel = picked ?? (needCall(f) ? 'call' : 'fix')
-      const pickBtn = (
-        <Button key={`pick-${f.id}`} plain onPress={() => setPick(f.id, picked)}>
-          <Text color={C.faint}>[</Text><Text color={!picked && needCall(f) ? C.amber : picked ? undefined : C.dim}>{pickLabel} ▾</Text><Text color={C.faint}>]</Text>
-        </Button>
-      )
-      const textW = narrow ? BW - 12 : BW - 5 - 9 - wW - 11
-      const lines = [
-        ...wrapTo(plainMd(f.text), textW).map(t => ({ t, tone: undefined as string | undefined })),
-        ...(f.disagreement ? wrapTo(`split: ${f.disagreement}`, textW).map(t => ({ t, tone: C.amber as string | undefined })) : []),
-      ]
-      const textRow = (x: { t: string; tone?: string }) => one(x.t, x.tone)
-      if (narrow) {
-        return [
-          <Box flexDirection="row">
-            <Cell w={4}><Text color={sevTone(f.severity)}>{f.id}</Text></Cell>
-            <Cell w={8}>{faint(clip(f.severity, 7))}</Cell>
-            <Box flexGrow={1} overflow="hidden">{where}</Box>
-            <Cell w={10}>{pickBtn}</Cell>
-          </Box>,
-          ...lines.map(x => <Box paddingLeft={12}>{textRow(x)}</Box>),
-        ]
-      }
-      const [first, ...rest] = lines
-      return [
-        <Box flexDirection="row">
-          <Cell w={5}><Text color={sevTone(f.severity)}>{f.id}</Text></Cell>
-          <Cell w={9}>{faint(clip(f.severity, 8))}</Cell>
-          <Cell w={wW}>{where}</Cell>
-          <Box flexGrow={1} flexShrink={1} overflow="hidden">{first ? textRow(first) : <Text> </Text>}</Box>
-          <Cell w={11}><Box paddingLeft={1}>{pickBtn}</Box></Cell>
-        </Box>,
-        ...rest.map(x => <Box paddingLeft={5 + 9 + wW}>{textRow(x)}</Box>),
-      ]
-    }
-    const planned = rows.filter(r => r.planned).length, touched = rows.filter(r => r.touched).length
-    const surprises = rows.filter(r => r.planned !== !!r.touched).length
-    const findingsCount = `${allFindings.length}${reviewNeeds.calls ? ` · ${reviewNeeds.calls} need${reviewNeeds.calls === 1 ? 's' : ''} a call` : ''}`
-    const compose = reply ? (
-      <Box flexDirection="row" marginTop={1}>
-        <Button key="compose" plain hotkey={KEYS.compose} label={`send “${clip(reply, 48)}”`} dimColor={!!pending || busy || c.p?.state !== 'gate'}
-          onPress={() => {
-            if (!live || pending || busy || c.p?.state !== 'gate') { void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}); return }
-            const v = viewedOf(g, marks)
-            void sendReply($, live, `${reply}${trailerFor(c.n, v.m > 0 ? { n: v.n, m: v.m } : null)}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
-          }} />
-        <Text>  </Text>
-        <Button key="compose-edit" plain dimColor label="edit first" onPress={() => void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {})} />
-      </Box>
-    ) : null
-    const findingBody = [
-      allFindings.length === 0 ? one(verification ? 'no findings table yet' : 'no verification.md yet', C.dim) : (
-        narrow ? null : (
-          <Box flexDirection="row">
-            <Cell w={5}>{faint('id')}</Cell><Cell w={9}>{faint('sev')}</Cell><Cell w={wW}>{faint('where')}</Cell>
-            <Box flexGrow={1}>{faint('finding · disagreement')}</Box><Cell w={11}><Box paddingLeft={1}>{faint('pick')}</Box></Cell>
-          </Box>
-        )
-      ),
-      ...ordered.flatMap(findingRows),
-    ].filter(x => x !== null)
-    const findings = blk('FINDINGS', 'FINDINGS', String(allFindings.length), [...findingBody, compose],
-      { keep: KEEP.grid, gist: findingsCount, rows: 2 + findingBody.length + (compose ? 2 : 0) })
-    const acBody = [
-      ac.length === 0 ? one('no acceptance check in verification.md yet', C.dim) : null,
-      ...ac.flatMap((a, i) => {
-        const glyph = a.status === 'pass' ? '✓' : a.status === 'fail' ? '✗' : a.status === 'partial' ? '◐' : '○'
-        const tone = a.status === 'pass' ? C.ok : a.status === 'fail' ? C.red : a.status === 'partial' ? C.amber : C.faint
-        const lines = wrapTo(plainMd(criterionTitle(a.text)), BW - 5)
-        const ev = a.status !== 'pass' && a.evidence ? wrapTo(`· ${a.evidence}`, BW - 5) : []
-        return [...lines.map(t => ({ t, c: undefined as string | undefined })), ...ev.map(t => ({ t, c: (a.status === 'fail' ? C.red : C.amber) as string | undefined }))].map((x, j) => (
-          <Box flexDirection="row">
-            <Cell w={2}>{j ? <Text> </Text> : <Text color={tone}>{glyph}</Text>}</Cell><Cell w={3}>{j ? <Text> </Text> : faint(String(i + 1))}</Cell>
-            <Box flexGrow={1}>{one(x.t, x.c)}</Box>
-          </Box>
-        ))
-      }),
-    ]
-    return [
-      findings,
-      blk('ACCEPTANCE CRITERIA', 'ACCEPTANCE CRITERIA', ac.length ? `${met}/${ac.length} met` : '0', acBody, { gist: ac.length ? `${met}/${ac.length} met` : 'none' }),
-      planBlock(rows, `${planned} planned · ${touched} touched${g?.baseName ? ` · vs ${g.baseName}` : ''}${surprises ? ` · ${surprises} surprise${surprises > 1 ? 's' : ''}` : ''}`),
-    ]
-  }
-
-  /** Plan vs actual: one row per file the plan names or the tree changed; a file nobody planned, or planned and untouched, is a surprise. */
-  const planBlock = (rows: PlanRow[], count: string) => blk('PLAN VS ACTUAL', 'PLAN VS ACTUAL', count, [
-    g && g.checkedOut === false ? one(`committed only — ${g.tip} is not checked out here`, C.amber) : null,
-    !g ? one('asking git…', C.dim) : g.error ? one(g.error, C.red) : rows.length === 0 ? one('nothing planned and nothing changed', C.dim) : (
-      <Box flexDirection="row"><Cell w={3}><Text> </Text></Cell><Box flexGrow={1}>{faint('file')}</Box><Cell w={12}>{faint('plan')}</Cell><Cell w={12}>{faint('diff')}</Cell></Box>
-    ),
-    ...rows.map(r => (
-      <Box flexDirection="row">
-        <Cell w={3}>{r.touched ? viewedMark('plan-', r.path) : faint(' ')}</Cell>
-        {pathCell('plan-', r.path, W - 32)}
-        <Cell w={12}><Text color={r.planned && r.touched ? C.faint : C.amber}>{!r.planned ? 'surprise' : !r.touched ? 'not touched' : 'planned'}</Text></Cell>
-        <Cell w={12}>{diffCell('plan-', r.touched, r.path)}</Cell>
-      </Box>
-    )),
-  ], { gist: count })
 
   /** Plan vs actual for the REQ: what the ship tab and the story count changed files and +/- from. */
   const changedRows = async (): Promise<PlanRow[]> => {
@@ -2100,40 +1706,39 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   /** The ship round where /wrapup records your own summary (`--decision summary`); a skip is none. */
   const yourSummary = () => { const s = roundOf(ctxOf(5).rounds, 'summary'); return s && !/^skip\b/i.test(s) ? s : null }
 
-  const shipPage = async (): Promise<Block[]> => {
+  /** The phase's evidence as the vault and git give it; the builder lays it out (surfaces.ts) and the mapper draws it. */
+  const archOf = async () => (folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null)
+  const evidenceOf = async (c: PhaseCtx): Promise<EvidenceView> => {
+    if (c.n === 1) {
+      const md = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug.md' : 'requirement.md'}`) : null
+      return { n: 1, hasMd: !!md, ac: acceptanceOf(md), beh: behaviourOf(md) }
+    }
+    if (c.n === 2) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      const approach = (sectionOf(arch ?? '', 'Approach') ?? sectionOf(arch ?? '', 'Overview') ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).map(plainMd).join(' ')
+      const status: Record<string, string> = {} // a task's live status, the first the REQ lists for it
+      for (const t of live?.tasks ?? []) if (!Object.hasOwn(status, t.id)) status[t.id] = t.status
+      return { n: 2, hasArch: !!arch, approach, predict: predictText(c), tasks, status, folder }
+    }
+    if (c.n === 3) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      return { n: 3, rows: planVsActual(blastRadius(arch), tasks, g?.touched ?? []).filter(r => r.touched), tasks, viewed: viewedOf(g, marks) }
+    }
+    if (c.n === 4) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      return {
+        n: 4, findings: allFindings, picks, hasVerification: !!verification, ac: acCheckOf(verification), rows: planVsActual(blastRadius(arch), tasks, g?.touched ?? []),
+        composeDim: !!pending || busy || c.p?.state !== 'gate', composeKey: KEYS.compose,
+      }
+    }
     const rows = await changedRows()
     const commits = folder ? await cached($, `${folder}/commits-draft.md`) : null
     const pr = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug-fix-pr-draft.md' : 'pr-draft.md'}`) : null
     const checklistMd = folder ? await cached($, `${folder}/merge-checklist.md`) : null
-    const cons = consequences(commits, pr, checklistMd, g?.branch ?? st?.branch ?? null, rows)
-    const touched = rows.filter(r => r.touched).sort((a, b) => ((b.touched?.add ?? 0) + (b.touched?.del ?? 0)) - ((a.touched?.add ?? 0) + (a.touched?.del ?? 0)))
-    const adds = touched.reduce((a, r) => a + (r.touched?.add ?? 0), 0), dels = touched.reduce((a, r) => a + (r.touched?.del ?? 0), 0)
-    const maxN = Math.max(1, ...touched.map(r => (r.touched?.add ?? 0) + (r.touched?.del ?? 0)))
-    const barW = Math.min(22, Math.max(8, Math.floor(W * 0.2)))
-    const plusMinus = (a: number, d: number) => {
-      const t = Math.max(a + d > 0 ? 1 : 0, Math.round(((a + d) / maxN) * barW))
-      const p = a + d ? Math.round((t * a) / (a + d)) : 0
-      return <Text><Text color={C.ok}>{'+'.repeat(p)}</Text><Text color={C.red}>{'-'.repeat(t - p)}</Text></Text>
-    }
-    const diffstat = `${touched.length} file${touched.length === 1 ? '' : 's'} · +${adds} −${dels}${g?.baseName ? ` · vs ${g.baseName}` : ''}`
-    return [
-      blk('WHAT APPROVING SETS IN MOTION', 'WHAT APPROVING SETS IN MOTION', null, [
-        cons.length === 0 ? one('no drafts on disk yet — wrapup writes commits-draft.md, pr-draft.md and merge-checklist.md', C.dim) : null,
-        ...cons.flatMap((x, i) => wrapTo(x.text, BW - 3).map((t, j) => (
-          <Box flexDirection="row"><Cell w={3}>{j ? <Text> </Text> : faint(String(i + 1))}</Cell><Box flexGrow={1}>{one(t, x.tone === 'warn' ? C.amber : undefined)}</Box></Box>
-        ))),
-      ], { gist: `${cons.length} step${cons.length === 1 ? '' : 's'}` }),
-      blk('DIFFSTAT', 'DIFFSTAT', diffstat, [
-        touched.length === 0 ? one(g ? 'the tree matches the base' : 'asking git…', C.dim) : null,
-        ...touched.map(r => (
-          <Box flexDirection="row">
-            <Box flexGrow={1} overflow="hidden">{ref(`stat-${pathKey(r.path)}`, r.path, undefined, clip(r.path, W - barW - 12))}</Box>
-            <Cell w={6}>{faint(String((r.touched?.add ?? 0) + (r.touched?.del ?? 0)))}</Cell>
-            <Cell w={barW}><Button key={`bar-${pathKey(r.path)}`} plain onPress={() => void openDiff($, reqId ?? '', r.path).catch(() => {})}>{plusMinus(r.touched?.add ?? 0, r.touched?.del ?? 0)}</Button></Cell>
-          </Box>
-        )),
-      ], { gist: diffstat }),
-    ]
+    return { n: 5, rows, cons: consequences(commits, pr, checklistMd, g?.branch ?? st?.branch ?? null, rows) }
   }
 
   // ----- the story: debrief.md as the gate body (D6), on the tab of the gate it was written for -----
@@ -2144,166 +1749,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   lastBodyColumns = e.props.bodyColumns // scan() draws mermaid at the width this draw used (a module variable, never state)
   /** The fence's drawing from scan(), read only: lines, `missing` / `failed`, or undefined while not drawn yet. */
   const artOf: ArtOf = src => mermaidCache.get(`${storyW}:${src}`)
-  /** One StoryRow as one element of exactly `rowsOf(r)` rows. */
-  let ptrSeq = 0 // keys the story's pointer links apart (a desktop Button needs one; the same pointer may be cited twice)
-  /** A pointer `path[:line]` as an editor link, or null when it does not read as one. */
-  const ptrOf = (raw: string) => {
-    const sp = pointerSpans(raw.trim())
-    const p = sp.length === 1 ? sp[0] : undefined
-    return p?.path !== undefined ? { path: p.path, line: p.line, text: raw.trim() } : null
-  }
-  const ptrLink = (p: { path: string; line?: number; text: string }) => ref(`story-ptr-${pathKey(p.path)}-${p.line ?? 0}-${ptrSeq++}`, p.path, p.line, p.text)
-  const spansEl = (t: string) => storySpans(t).map(sp => <Text color={sp.color}>{sp.text}</Text>)
-  const storyRowEl = (r: StoryRow, w: number) => {
-    const touchedOf = (path: string) => { const k = pathKey(path); return (g?.touched ?? []).find(t => pathKey(t.path) === k || pathKey(t.path).endsWith(`/${k}`)) ?? null }
-    const pW = Math.min(36, Math.floor(w * 0.34)), wW = Math.floor((w - 2 - pW) * 0.45)
-    /** A grid row; a path column's cell is a link (the editor at its line), shown clipped from the left. */
-    const cells = (cs: string[], cols: TableCol[], head: boolean, raw?: string[]) => (
-      <Box flexDirection="row">
-        {cols.map((col, j) => {
-          const full = raw?.[col.i]?.replace(/`/g, '').trim() ?? ''
-          const at = /^(.*?):(\d+)$/.exec(full)
-          return (
-            <Box width={col.w + (j < cols.length - 1 ? 2 : 0)} flexShrink={0} overflow="hidden">
-              {!head && col.path && full ? ref(`story-cell-${pathKey(full)}-${j}`, at?.[1] ?? full, at ? Number(at[2]) : undefined, cs[j] ?? '')
-                : <Text color={head ? C.dim : undefined} wrap="truncate-end">{cs[j] ?? ''}</Text>}
-            </Box>
-          )
-        })}
-      </Box>
-    )
-    switch (r.kind) {
-      case 'text': {
-        if (r.tone || r.head) return <Text bold={!!r.head} color={r.tone ?? (r.head ? C.dim : undefined)} wrap="truncate-end">{r.text}</Text>
-        // A trailing `(path:line)` is a link to the editor; the rest of the line stays prose.
-        const tail = /^(.*\S)\s*\(([^()\s]+)\)\s*$/.exec(r.text)
-        const p = tail ? ptrOf(tail[2] ?? '') : null
-        if (!tail || !p) return <Text wrap="truncate-end">{spansEl(r.text)}</Text>
-        return (
-          <Box flexDirection="row">
-            <Box flexShrink={1} overflow="hidden"><Text wrap="truncate-end">{spansEl(tail[1] ?? '')}</Text></Box>
-            <Box flexShrink={0} flexDirection="row"><Text color={C.faint}> (</Text>{ptrLink(p)}<Text color={C.faint}>)</Text></Box>
-          </Box>
-        )
-      }
-      case 'qa': {
-        const qW = Math.max(10, Math.floor((w - 3) / 2))
-        const p = r.ptr ? ptrOf(r.ptr) : null
-        return (
-          <Box flexDirection="row">
-            <Cell w={qW}><Text wrap="truncate-end"><Text color={C.dim}>Q </Text>{r.q}</Text></Cell>
-            <Box flexShrink={0}><Text color={C.faint}> → </Text></Box>
-            <Box flexGrow={1} flexShrink={1} overflow="hidden"><Text wrap="truncate-end">{spansEl(r.a)}{r.ptr && !p ? <Text color={C.dim}> ({r.ptr})</Text> : null}</Text></Box>
-            {p ? <Box flexShrink={0} flexDirection="row"><Text color={C.faint}> (</Text>{ptrLink(p)}<Text color={C.faint}>)</Text></Box> : null}
-          </Box>
-        )
-      }
-      case 'thead': return cells(r.cells, r.cols, true)
-      case 'trow': return cells(r.cells, r.cols, false, r.raw)
-      case 'code': return <Code source={r.lines.join('\n')} {...(r.lang ? { language: r.lang } : {})} wrap="truncate-end" />
-      case 'art': return <Text wrap="truncate-end">{r.text}</Text>
-      case 'note': return <Text color={r.faint ? C.faint : C.dim} wrap="truncate-end">{r.text}</Text>
-      case 'fhead': return r.narrow
-        ? <Box flexDirection="row"><Cell w={2}><Text> </Text></Cell><Box flexGrow={1}><Text color={C.dim}>file</Text></Box><Cell w={12}><Text color={C.dim}>+/-</Text></Cell></Box>
-        : <Box flexDirection="row"><Cell w={2}><Text> </Text></Cell><Cell w={pW}><Text color={C.dim}>file</Text></Cell><Cell w={wW}><Text color={C.dim}>what</Text></Cell><Box flexGrow={1}><Text color={C.dim}>why</Text></Box></Box>
-      case 'file': {
-        const f = r.file
-        const label = f.line ? `${f.path}:${f.line}` : f.path
-        const mark = f.planned ? <Text>◆</Text> : <Text color={C.amber}>◇</Text>
-        if (r.narrow) {
-          const t = touchedOf(f.path)
-          return (
-            <Box flexDirection="row">
-              <Cell w={2}>{mark}</Cell>
-              <Box flexGrow={1} flexShrink={1} overflow="hidden">{ref(`story-n-${pathKey(f.path)}`, f.path, f.line, clipLeft(f.path, w - 16))}</Box>
-              <Cell w={12}>{diffCell('story-', t, t?.path ?? f.path)}</Cell>
-            </Box>
-          )
-        }
-        return (
-          <Box flexDirection="row">
-            <Cell w={2}>{mark}</Cell>
-            <Cell w={pW}><Box overflow="hidden">{ref(`story-${pathKey(label)}`, f.path, f.line, clipLeft(label, pW - 1))}</Box></Cell>
-            <Cell w={wW}><Text wrap="truncate-end">{plainMd(f.what) || ' '}</Text></Cell>
-            <Box flexGrow={1} flexShrink={1}><Text color={C.dim} wrap="truncate-end">{plainMd(f.why) || ' '}</Text></Box>
-          </Box>
-        )
-      }
-      case 'pair': {
-        const colW = Math.floor((W - 3) / 2)
-        const cel = (x: { text: string; tone?: string; head?: boolean }) => <Text bold={!!x.head} color={x.head ? C.dim : x.tone} wrap="truncate-end">{x.text || ' '}</Text>
-        return <Box flexDirection="row"><Cell w={colW}>{cel(r.left)}</Cell><Text color={C.faint}> │ </Text><Box flexGrow={1} flexShrink={1}>{cel(r.right)}</Box></Box>
-      }
-    }
-  }
-  /** The first `k` rows of a section (a code block cut by lines) and how many rows were left out. */
-  const takeRows = (rows: StoryRow[], k: number): { rows: StoryRow[]; hidden: number } => {
-    const out: StoryRow[] = []
-    let used = 0
-    for (const r of rows) {
-      const n = rowsOf(r)
-      if (used + n <= k) { out.push(r); used += n; continue }
-      if (r.kind === 'code' && k - used > 0) { out.push({ ...r, lines: r.lines.slice(0, k - used) }); used = k }
-      break
-    }
-    return { rows: out, hidden: rowCount(rows) - used }
-  }
-
-  type StorySec = { label: DebriefLabel; shown: string; short: string; rows: StoryRow[]; long: boolean; gist: string; keep: number; pair: boolean }
-  /**
-   * The story's sections at this width, each with its rows by construction. `skipFiles` where the page has its own
-   * files grid. At ship, SAY IT TO YOUR LEAD sits beside YOUR SUMMARY (≥110) or over it, with the files the
-   * summary never names in `warning`.
-   */
-  const storySections = (d: Debrief, gateN: number, rowsAll: PlanRow[], noted: { done: boolean }): StorySec[] => {
-    const summary = gateN === 5 ? yourSummary() : null
-    const gaps = summary ? gapsOf(summary, rowsAll) : null
-    const out: StorySec[] = []
-    for (const label of DEBRIEF_LABELS) {
-      const secs = d.sections.filter(s => s.label === label)
-      if (!secs.length) continue
-      const blocks = secs.flatMap(s => s.blocks)
-      const shown = displayLabel(label, gateN)
-      const short = shortLabel(label, gateN)
-      const opts = { art: artOf, narrow: !wideStory, foldAt, skipFiles: gateN === 3 || gateN === 4, noted, qa: wideStory && label === 'QUESTIONS YOU MAY GET' }
-      let rows = storyLines(blocks, storyW, opts)
-      let pair = false
-      let gist = storyGist(blocks)
-      if (label === 'SAY IT TO YOUR LEAD' && gateN === 5) {
-        const sayText = blocks.flatMap(b => (b.kind === 'text' ? b.lines : [])).map(l => plainMd(l.trim()))
-        const yours = (w: number): { text: string; tone?: string }[] => [
-          ...(summary ? wrapTo(`“${summary}”`, w).map(text => ({ text })) : [{ text: 'no summary recorded — /wrapup asks for yours at ship', tone: C.dim }]),
-          ...(gaps ? [{ text: gaps.named, tone: C.dim }, ...(gaps.missed ? wrapTo(gaps.missed, w).map(text => ({ text, tone: C.amber })) : [])] : []),
-        ]
-        if (wideStory) {
-          const colW = Math.floor((W - 3) / 2)
-          const left = [{ text: shown, head: true }, ...sayText.flatMap(l => wrapTo(l, colW)).map(text => ({ text }))]
-          const right = [{ text: 'YOUR SUMMARY', head: true }, ...yours(colW)]
-          rows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => ({ kind: 'pair' as const, left: left[i] ?? { text: '' }, right: right[i] ?? { text: '' } }))
-          pair = true
-        } else {
-          rows = [...rows, { kind: 'text', text: 'YOUR SUMMARY', head: true }, ...yours(storyW).map(x => ({ kind: 'text' as const, text: x.text, ...(x.tone ? { tone: x.tone } : {}) }))]
-        }
-        gist = `${sayText.length} line${sayText.length === 1 ? '' : 's'} for your ${d.head?.forWho || 'lead'}${summary ? (gaps ? ` · yours names ${gaps.mentioned}/${gaps.total}` : ' · yours is in') : ' · no summary of yours yet'}`
-      }
-      if (label === 'QUESTIONS YOU MAY GET') {
-        const qs = blocks.flatMap(b => (b.kind === 'text' ? b.lines : [])).map(l => plainMd(l.trim()))
-        gist = [String(qs.length), ...qs.map(l => l.replace(/^Q\s+/, '').replace(/\s*→.*$/, ''))].join(' · ')
-      }
-      if (label === 'WHAT TO WATCH') {
-        const ws = blocks.flatMap(b => (b.kind === 'text' ? b.lines : []))
-        if (ws.length > 1) gist = `${ws.length} · ${plainMd(ws[0] ?? '')}`
-      }
-      out.push({
-        label, shown, short, rows, pair, gist,
-        long: !pair && wideStory && shown.length >= DEBRIEF_GUTTER - 1,
-        keep: label === 'IN ONE BREATH' ? KEEP.breath : label === 'WHY' ? KEEP.why : KEEP.story,
-      })
-    }
-    return out
-  }
-  /** A story section's height unfolded: wide, its rows beside the gutter (a long label takes its own row); narrow, its head row and its rows. */
-  const storySecRows = (s: StorySec) => Math.max(1, rowCount(s.rows) + (s.pair ? 0 : wideStory ? (s.long ? 1 : 0) : 1))
 
   const phasePage = async (n: number) => {
     if (!reqId) return <Text dimColor>Not flying a REQ in this session. Name one (`/proceed REQ-042`), or pick one under history.</Text>
@@ -2311,12 +1756,8 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const state = c.p?.state ?? 'todo'
     if (state === 'todo') {
       const prev = names[n - 2]
-      return (
-        <Box flexDirection="column">
-          {gateLine(c)}
-          <Box marginTop={1} paddingLeft={2}>{dim(prev ? `Nothing to review yet. This page fills in when ${prev} clears.` : 'Nothing to review yet.')}</Box>
-        </Box>
-      )
+      const todo = buildTodoPage({ reqId, n, kind, line: gateLineOf(c), note: prev ? `Nothing to review yet. This page fills in when ${prev} clears.` : 'Nothing to review yet.' })
+      return mapSurface(apply(emptyState(), todo.message).state.get(todo.surfaceId), els, {}).nodes[0] ?? null
     }
     // The story: shown only on the tab of the gate it was written for (a 0.10.0 head without `gate:` is the ship's).
     const got = await debriefOf()
@@ -2330,14 +1771,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
 
     // The fixed parts, top to bottom: the chrome above the page, the GATE line, SO FAR, the story's head and hints.
     const chrome = narrow ? 3 : 2 + (statusLines ? 1 : 0) + 1
-    const so = state === 'now' ? soFar(c) : null
+    const so = state === 'now' ? soOf(c) : null
     const fixedTop: unknown[] = []
-    let fixedRows = chrome + 1 + (so ? blockRows(so) : 0)
     const noted = { done: false }
     let secs: StorySec[] = []
     if (storyHere && d) {
       const rowsAll = await changedRows()
-      secs = storySections(d, n, rowsAll, noted)
+      secs = storySections(d, n, rowsAll, noted, { W, wideStory, storyW, foldAt, art: artOf }, n === 5 ? yourSummary() : null)
       const labels = secs.map(s => s.label)
       const missing = DEBRIEF_LABELS.length - labels.length
       fixedTop.push(
@@ -2362,14 +1802,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       fixedTop.push(one(NO_DEBRIEF, C.dim))
     }
     const top = fixedTop.filter(x => x !== null && x !== undefined)
-    fixedRows += top.length
     const pins = view.story?.key === storyKey ? view.story.open : defaultOpen(secs.map(s => s.label))
     const setPins = (open: string[]) => void setView($, v => ({ ...v, story: { key: storyKey, open } }))
     const unfold = (key: string) => setPins(!wideStory && !key.startsWith('block:') ? [...pins.filter(k => k.startsWith('block:') || k === STORY_ALL), key] : [...pins.filter(k => k !== key), key])
     const fold = (key: string) => setPins(pins.filter(k => k !== key))
 
-    // The evidence blocks (max only) and the options, last.
-    const blocks: Block[] = height === 'max' ? (n === 1 ? await specPage() : n === 2 ? await architectPage(c) : n === 3 ? await implementPage() : n === 4 ? await reviewPage(c) : await shipPage()) : []
+    // The evidence (max only), laid out and folded to fit by the builder, then the options, last.
+    const evidence = height === 'max' ? await evidenceOf(c) : null
     const evidenceNames = ['BEHAVIOUR · ACCEPTANCE CRITERIA', 'YOU SAID · CLAUDE FOUND · TASKS', 'FILES', 'FINDINGS · ACCEPTANCE CRITERIA · PLAN VS ACTUAL',
       'WHAT APPROVING SETS IN MOTION · DIFFSTAT'][n - 1] ?? ''
     const openRow = height === 'open' ? (
@@ -2381,112 +1820,46 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     ) : null
     const sent = isOpenGate && pending?.req === live?.id
     const budget = e.props.scroll?.bodyRows ?? Math.max(1, e.props.maxRows - 1)
-    // The floor rule: when even the fixed parts and one row per block exceed the band, drop the compact row,
-    // then the summary line, then collapse the whole story to one `STORY · n sections ›` row (a press restores it,
-    // and then the page scrolls), and only then let the engine scroll and say so in the GATE line.
-    const storyFolds = height === 'max' ? secs.length : secs.some(s => s.label === 'IN ONE BREATH') ? 1 : 0
-    const blockFolds = height === 'max' ? blocks.length : 0
-    let card = isOpenGate && !sent ? gateCard(c) : null
-    const cardRows = () => (isOpenGate ? 1 + (sent ? 1 : card?.rows ?? 0) : 0) // the rule over the options, then the options
-    const fixedAll = () => fixedRows + (openRow ? 1 : 0) + cardRows()
-    const leanest = (folds: number) => {
-      card = isOpenGate && !sent ? gateCard(c) : null
-      if (card && fixedAll() + folds > budget) card = gateCard(c, { dropCompact: true })
-      if (card && fixedAll() + folds > budget) card = gateCard(c, { dropCompact: true, dropSummary: true })
-      return fixedAll() + folds <= budget
+    // The card's facts and its press; the builder counts its rows and its floor rule says which height is drawn (ADV-004).
+    const gate = isOpenGate && !sent ? gateOf(c) : null
+    // The model's note (REQ-004 TASK-009), at max below the evidence: only what aside.ts lets through for this gate's marker.
+    const asideAt = isOpenGate && live && height === 'max' ? (await read($, asideA))[live.id] : undefined
+    const aside = asideAt && live
+      ? buildAside(checkAside(asideAt, { reqId: live.id, marker: asideAt.marker, markerAt: live.waitingSince ?? Number.NaN }), { reqId: live.id, width: W, terminal: isTerminal })
+      : null
+    const page = buildPage({
+      reqId, n, kind, line: gateLineOf(c), gate: isOpenGate, height, width: W, narrow, wideStory, storyW, foldAt, twoCols: e.props.bodyColumns >= STATUS_AT,
+      terminal: isTerminal, now, git: g, marks, budget, chromeRows: chrome + 1, topRows: top.length, storyHere, openRow: openRow !== null, sent,
+      card: gate?.card ?? null,
+      secs, pins, so, evidence, aside: aside?.slot ?? null,
+    })
+    const { collapsed } = page.fold
+    const surface = apply(emptyState(), page.message).state.get(page.surfaceId)
+    // Drawn from its own surface with `ref` alone: nothing in a note can reach choose, compose or any other press.
+    const asideNodes = aside?.message ? mapSurface(apply(emptyState(), aside.message).state.get(aside.surfaceId), els, { ref, seq: { n: 0 } }, [aside.root]).nodes : []
+    const ctx: MapCtx = {
+      ref, unfold, fold, seq: { n: 0 },
+      openDiff: path => void openDiff($, reqId ?? '', path).catch(() => {}),
+      toggleSeen: (path, seen) => void (seen ? unmarkViewed($, reqId ?? '', path) : markViewed($, reqId ?? '', path, g?.hashes[pathKey(path)])),
+      openDoc: (path, title) => sub({ kind: 'doc', path, title }),
+      setPick: (id, cur) =>
+        void update($, picksA, p => ({ ...p, [reqId ?? '']: { ...(p[reqId ?? ''] ?? {}), [id]: (cur === 'fix' ? 'accept' : cur === 'accept' ? 'defer' : 'fix') as 'fix' | 'accept' | 'defer' } })),
+      compose: reply => {
+        if (!live || pending || busy || c.p?.state !== 'gate') { void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}); return }
+        const v = viewedOf(g, marks)
+        void sendReply($, live, `${reply}${trailerFor(c.n, v.m > 0 ? { n: v.n, m: v.m } : null)}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
+      },
+      composeEdit: reply => void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}),
+      choose: i => { const o = gate?.card.options[i]; if (o) gate?.choose(o) },
+      toggleCompactFirst: () => void update($, layoutA, l => ({ ...l, compactFirst: !l.compactFirst })).catch(() => {}),
+      // The page's own rows between the evidence (not the card's): the story's head, or its one collapsed row; the `⤢ …` row at open.
+      chrome: slot => (slot === 'aside' ? asideNodes : slot === 'open' ? openRow : collapsed ? [(
+        <Button key="story-collapsed" plain onPress={() => setPins([...pins, STORY_ALL])}>
+          <Text wrap="truncate-end"><Text bold color="permission">STORY</Text><Text color={C.dim}> · {secs.length} section{secs.length === 1 ? '' : 's'} ›</Text></Text>
+        </Button>
+      )] : top),
     }
-    let fitsAll = leanest(storyFolds + blockFolds)
-    const collapsed = !fitsAll && storyHere && secs.length > 0 && !pins.includes(STORY_ALL)
-    if (collapsed) { fixedRows += 1 - top.length; fitsAll = leanest(blockFolds) }
-    const scrolls = !fitsAll
-
-    // Fold to fit (model.ts fitStory): the story sections, then the evidence blocks, in page order.
-    const fitSecs = collapsed ? [] : height === 'max' ? secs : secs.filter(s => s.label === 'IN ONE BREATH')
-    const fitList: FitSection[] = [
-      ...fitSecs.map(s => ({ key: s.label, rows: storySecRows(s), keep: s.keep, gist: s.gist })),
-      ...blocks.map(b => ({ key: `block:${b.key}`, rows: blockRows(b), keep: b.keep ?? KEEP.evidence, gist: b.gist ?? b.count ?? '' })),
-    ]
-    const wanted = height === 'open' ? ['IN ONE BREATH'] : pins
-    const fit = () => fitStory(fitList, budget - fixedAll(), W, wanted, { solo: !wideStory && height === 'max', headW: wideStory ? DEBRIEF_GUTTER : 14 })
-    let plan = fit()
-    // The section the reader unfolded last wins the compact row back before it is cut or folded.
-    const newest = wanted.filter(k => fitList.some(f => f.key === k)).pop()
-    if (card && !scrolls && newest && (plan.cut[newest] || !plan.open.includes(newest))) {
-      const lean = gateCard(c, { dropCompact: true })
-      if (lean && lean.rows < card.rows) { card = lean; plan = fit() }
-    }
-    const isOpen = (key: string) => plan.open.includes(key)
-    const pinned = (key: string) => pins.includes(key)
-
-    const drawSec = (s: StorySec) => {
-      const key = s.label
-      const gist = plan.gists[key] ?? ''
-      const btnKey = `story-${slug(key)}`
-      if (!isOpen(key)) {
-        return wideStory ? (
-          <Button key={btnKey} plain onPress={() => unfold(key)}>
-            <Text wrap="truncate-end"><Text bold color={C.dim}>{(s.shown.length >= DEBRIEF_GUTTER - 1 ? s.short : s.shown).padEnd(DEBRIEF_GUTTER)}</Text><Text>{gist}</Text><Text color={C.dim}> ›</Text></Text>
-          </Button>
-        ) : (
-          <Button key={btnKey} plain onPress={() => unfold(key)}>
-            <Text wrap="truncate-end"><Text bold color={C.dim}>{s.short.padEnd(14)}</Text><Text>{clip(gist, W - 18).padEnd(W - 18)}</Text><Text color={C.dim}> ›</Text></Text>
-          </Button>
-        )
-      }
-      const cutAt = plan.cut[key]
-      const headRows = s.pair ? 0 : wideStory ? (s.long ? 1 : 0) : 1
-      const { rows, hidden } = cutAt ? takeRows(s.rows, Math.max(0, cutAt - headRows - 1)) : { rows: s.rows, hidden: 0 }
-      const els = [...rows.map(r => storyRowEl(r, storyW)), ...(hidden ? [one(`… ${hidden} more row${hidden === 1 ? '' : 's'} — ${wideStory ? 'fold another section, or ' : `widen to ${foldAt}+ cols, or `}open debrief.md`, C.dim)] : [])]
-      if (!wideStory) {
-        const headGist = s.rows.some(r => r.kind === 'file') ? gist : '' // unfolded, the rows say it; the files keep their count up here
-        return (
-          <Box flexDirection="column">
-            {height === 'open' // IN ONE BREATH is the one section at open: folding it would do nothing, so no ×
-              ? <Text wrap="truncate-end"><Text bold color={C.dim}>{s.short.padEnd(14)}</Text><Text>{clip(headGist, W - 18)}</Text></Text>
-              : (
-                <Button key={btnKey} plain onPress={() => fold(key)}>
-                  <Text wrap="truncate-end"><Text bold color={C.dim}>{s.short.padEnd(14)}</Text><Text>{clip(headGist, W - 18).padEnd(W - 18)}</Text><Text color={C.dim}> ×</Text></Text>
-                </Button>
-              )}
-            <Box flexDirection="column" paddingLeft={2}>{els as never}</Box>
-          </Box>
-        )
-      }
-      if (s.pair) return <Box flexDirection="column">{els as never}</Box>
-      // The label in the gutter: a button only where pressing it does something (it folds a section you unfolded).
-      const head = pinned(key)
-        ? <Button key={btnKey} plain onPress={() => fold(key)}><Text bold color={C.dim}>{s.shown}</Text></Button>
-        : <Text bold color={C.dim}>{s.shown}</Text>
-      if (s.long) return <Box flexDirection="column">{head}<Box flexDirection="column" paddingLeft={DEBRIEF_GUTTER}>{els as never}</Box></Box>
-      const [first, ...rest] = els
-      return (
-        <Box flexDirection="column">
-          <Box flexDirection="row"><Cell w={DEBRIEF_GUTTER}>{head}</Cell><Box flexDirection="column" flexGrow={1} flexShrink={1}>{(first ?? <Text> </Text>) as never}</Box></Box>
-          {rest.length ? <Box flexDirection="column" paddingLeft={DEBRIEF_GUTTER}>{rest as never}</Box> : null}
-        </Box>
-      )
-    }
-    const drawFolded = (b: Block) => (
-      <Button key={`fold-${slug(b.key)}`} plain onPress={() => unfold(`block:${b.key}`)}>
-        <Text wrap="truncate-end"><Text bold color={C.dim}>{b.title}</Text><Text color={C.dim}>  {clip(b.gist ?? b.count ?? '', Math.max(1, W - b.title.length - 6))} ›</Text></Text>
-      </Button>
-    )
-    return (
-      <Box flexDirection="column">
-        {gateLine(c, scrolls ? ' · taller than the band — it scrolls' : '')}
-        {(so ? drawBlock(so) : null) as never}
-        {(collapsed ? [(
-          <Button key="story-collapsed" plain onPress={() => setPins([...pins, STORY_ALL])}>
-            <Text wrap="truncate-end"><Text bold color="permission">STORY</Text><Text color={C.dim}> · {secs.length} section{secs.length === 1 ? '' : 's'} ›</Text></Text>
-          </Button>
-        )] : top) as never}
-        {fitSecs.map(drawSec) as never}
-        {blocks.map(b => (isOpen(`block:${b.key}`) ? drawBlock(b) : drawFolded(b))) as never}
-        {openRow}
-        {isOpenGate ? rule() : null}
-        {sent ? <Box paddingLeft={2}>{one('Sent to Claude. The flightdeck reopens at the next gate for this REQ.', C.dim)}</Box> : (card?.el ?? null) as never}
-      </Box>
-    )
+    return mapSurface(surface, els, ctx).nodes[0] ?? null
   }
 
   // ----- one thing opened from a phase page: a back control, then the thing -----
@@ -2719,14 +2092,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return below ? <Box flexDirection="column">{tree}{below as never}</Box> : tree
   }
 
-  if (typeof view.tab !== 'number') return frame(level1(), rule(), body)
-  if (showHome) return frame(level1(), rule(), listHome())
+  if (typeof view.tab !== 'number') return frame(...head(null), body)
+  if (showHome) return frame(...head('list'))
   if (narrow) {
     const p = phases[(tabN || 1) - 1]
     const { g: glyph, c } = glyphOf(p?.state ?? 'todo')
     return frame(
-      level1(),
-      rule(),
+      ...head(null),
       view.sub.kind === 'page' ? (
         <Box flexDirection="row">
           <Button key="home" plain label="‹ back" onPress={goHome} />
@@ -2737,5 +2109,5 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       body,
     )
   }
-  return frame(level1(), tabs(), body)
+  return frame(...head('tabs'), body)
 }

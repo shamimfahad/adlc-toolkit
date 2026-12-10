@@ -213,6 +213,24 @@ export type FlightLayout = {
 /** 0.8.1: the diff the cockpit shows, read by the press that opened it (git is never asked while drawing). */
 export type FlightDiff = { req: string; path: string; source: string | null; isNew: boolean }
 
+/** 0.12.0: plan v1.17 §3's seven band states, carried on the `band` surface's `Band.state`. The row draws the same in each. */
+export type FlightBandState = 'idle' | 'running' | 'fanout' | 'gate' | 'findings' | 'boundary' | 'blocked'
+/**
+ * Why the band is `blocked`, one cause each with its own clear (REQ-004 ADV-007): `turn`, the main loop's last turn ended
+ * in an error or an abort (cleared by its next answered turn); `fault`, a `ui.fault` for this mod (the same clear); `scan`,
+ * the last vault scan threw (cleared by the next good scan).
+ */
+export type FlightBlocked = 'turn' | 'fault' | 'scan'
+/** What `bandState()` decides from. `lanesLive`: this session's subagents with no end yet. */
+export type FlightBandInput = { blocked: boolean; gate: boolean; findings: boolean; lanesLive: number; busy: boolean; boundary: boolean }
+
+/**
+ * 0.12.0: a REQ's `ui/aside.json` as scan() found it at an open gate (aside.ts `AsideAtom`): its text, or, over the
+ * 4096-byte budget, only its size (never read). `marker` is the open marker's raw text from the same scan: checkAside
+ * reads the gate from it with the CLI's rule (REQ-004 ADV-006), never from parseMarker.
+ */
+export type FlightAside = ({ text: string; mtime: number } | { oversize: number; mtime: number }) & { marker: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'adlc-flightdeck': {
@@ -236,6 +254,8 @@ declare module 'claude-code' {
       /** `marker` = the answered gate's `.awaiting-approval` mtime; `started` = its turn began. */
       pending: { req: string; at: number; marker?: number | null; started?: boolean } | null
       diff: FlightDiff | null
+      /** aside[req]: that REQ's aside at its open gate; a REQ with no open gate or no file has no entry. */
+      aside: Record<string, FlightAside>
     }
   }
 }

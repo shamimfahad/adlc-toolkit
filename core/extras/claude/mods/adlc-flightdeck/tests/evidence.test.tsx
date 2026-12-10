@@ -209,6 +209,23 @@ describe('evidence: links and numbers', () => {
     expect(editorHref('file:///{path}', 'D:/repo/a.cs', 3)).toBe('file:///D:/repo/a.cs')
   })
 
+  test('editor href: $&, $\' and $$ in a path stay literal (CORR-003; a backtick never gets there, normPath drops it)', () => {
+    const t = 'vscode://file/{path}:{line}:{col}'
+    expect(editorHref(t, "/r/a$'b.ts", 42)).toBe("vscode://file//r/a$'b.ts:42:1")
+    expect(editorHref(t, '/r/a$&b.ts')).toBe('vscode://file//r/a$&b.ts:1:1')
+    expect(editorHref(t, 'app/routes/$id.tsx', 3)).toBe('vscode://file/app/routes/$id.tsx:3:1')
+    expect(editorHref(t, 'a$$b.ts')).toBe('vscode://file/a$$b.ts:1:1')
+  })
+
+  test('editor href: a {line} or {col} in a path stays literal, the link opens that file (CORR-005)', () => {
+    const t = 'vscode://file/{path}:{line}:{col}'
+    expect(editorHref(t, 'src/a{line}b.ts', 42)).toBe('vscode://file/src/a{line}b.ts:42:1')
+    expect(editorHref(t, 'src/a{col}.ts', 42, 7)).toBe('vscode://file/src/a{col}.ts:42:7')
+    expect(editorHref(t, 'src/{path}:{line}.ts', 3)).toBe('vscode://file/src/{path}:{line}.ts:3:1')
+    expect(editorHref('jetbrains://rider/navigate/reference?path={path}:{line}', 'src/a{line}b.ts', 9)).toBe('jetbrains://rider/navigate/reference?path=src/a{line}b.ts:9')
+    expect(editorHref('x://{path}:{line}:{line}:{col}:{col}', 'a.ts', 2, 3)).toBe('x://a.ts:2:3') // a repeated :{line} or :{col} is dropped, as before
+  })
+
   test('pointer spans: paths with lines become links, prose stays prose', () => {
     const s = pointerSpans('✓ tests 41/41 (verify-output.md:14) · fixed src/pay/RetryPolicy.cs:88 · see v1.10 and e.g. this')
     expect(s.filter(x => x.path).map(x => `${x.path}:${x.line}`)).toEqual(['verify-output.md:14', 'src/pay/RetryPolicy.cs:88'])
