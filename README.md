@@ -130,7 +130,7 @@ Five phase skills, three orchestrators, two slim pipelines, and a set of standal
 | `implement`      | Execute task DAG                                                                                                           | Yes           |
 | `review`         | Dispatch reviewers, consolidate findings                                                                                   | Yes           |
 | `wrapup`         | Draft PR + lessons + vault updates + git checklist                                                                         | Yes           |
-| `debrief`        | Write the REQ's story (`debrief.md`) — eight sections, a pointer on every claim, pitched to its reader                     | No            |
+| `debrief`        | Write the REQ's story (`debrief.md`) as a report to your senior — every phase skill runs it before its gate; the cockpit draws it above the options | No            |
 | `proceed`        | Run all five phase skills with gates between                                                                               | —             |
 | `autopilot`      | Autonomous pipeline — routes each gate through the decision-maker; ends in one final human review                          | —             |
 | `sprint`         | Parallel multi-REQ orchestrator (gate-pause)                                                                               | —             |

@@ -63,8 +63,8 @@ run the phase skill's protocol (/spec, /architect, /implement, /review, /wrapup)
 # the phase skill produces its artifact and would normally write .awaiting-approval
 
 at the gate:
-  if gates == manual:                       → behave like /proceed: pause for the human
-  if forced_halt for this gate:             → HALT (record the forced downgrade)
+  if gates == manual:                       → write the story; behave like /proceed: pause for the human
+  if forced_halt for this gate:             → write the story; HALT (record the forced downgrade)
 
   # FAST PATH — deterministic, no agent call:
   if clean validation AND zero findings AND low risk
@@ -79,13 +79,17 @@ at the gate:
      read its verdict from gate-decisions.md
 
   route the verdict:
-    APPROVE → if gates == assisted: surface the recommendation, pause for human confirm
-              else: checkpoint-commit (if git tier allows) → advance to next phase
+    APPROVE → if gates == assisted: write the story; surface the recommendation, pause for human confirm
+              else: checkpoint-commit (if git tier allows) → advance to next phase (no story)
     REWORK  → loop the current phase with the directives, if under rework caps
               (per-gate cap AND global budget); else escalate to HALT
-    HALT    → write .awaiting-approval with the open question; notify (if on_halt);
+    HALT    → write the story; write .awaiting-approval with the open question; notify (if on_halt);
               stop the run
 ```
+
+### The story at a paused gate
+
+A phase skill run by `/autopilot` skips its own story step (`/spec` 4a, `/architect` 8a, `/implement` 7a, `/review` 7a). You write the story instead — `/debrief` steps 1–4 (`$TOOLKIT_PATH/core/skills/debrief.md`) with `--gate <phase>`, no ask put and nothing recorded (debrief step 2: the reader from the trail) — **only where the run stops for a person**: `gates: manual`, `gates: assisted`, a `forced_halt`, a HALT from the fast path or the decision-maker, or a circuit breaker. Write it before the pause, so the cockpit draws it above the gate's options and the card carries its first sentence as `IN ONE BREATH`. An auto-approved gate gets no story: nobody reads it. The ship story is always written — by `/wrapup` 7c, which runs here as in any run (the ask skipped, `skip` recorded), and again at the terminal gate (step 4 below).
 
 ### The gate packet (slow path only)
 
@@ -111,7 +115,7 @@ Never inline the whole diff, the whole spec context, or vault context files — 
 
 ## Circuit breakers
 
-Halt the whole run if any trip (write the trip reason to `gate-decisions.md` and `.awaiting-approval`, then notify):
+Halt the whole run if any trip (write the trip reason to `gate-decisions.md` and `.awaiting-approval`, write the story for the gate it stopped at — *The story at a paused gate* — then notify):
 
 - **per-gate rework cap** exhausted → HALT that gate.
 - **global rework budget** exhausted → HALT the run.
@@ -126,7 +130,7 @@ When phase 5 completes and the decision-maker (or fast path) APPROVEs the ship g
 1. Ensure the feature branch holds the checkpoint commits; under `commit+push`, fast-forward push it.
 2. Write `pr-draft.md` (as `/wrapup` does) — title, body, change summary, lesson references. Do not run `gh pr create`.
 3. Write `run-report.md` (see below).
-4. Run the debrief with the ask skipped — `/debrief` steps 1–4 (`$TOOLKIT_PATH/core/skills/debrief.md`). Nobody is there to answer, so its step 2 records `--note skip` and takes the reader from the trail (`handover` when the trail says so, else `lead`). It writes `debrief.md`; it shows nothing, and no line of the card below starts with `DEBRIEF · `.
+4. Run the debrief with the ask skipped — `/debrief` steps 1–4 with `--gate ship` (`$TOOLKIT_PATH/core/skills/debrief.md`). Nobody is there to answer, so its step 2 records `--note skip` and takes the reader from the trail (`handover` when the trail says so, else `lead`). It writes `debrief.md`; it shows nothing, and no line of the card below starts with `DEBRIEF · `.
 5. Notify (if `notify.on_complete`).
 6. Emit the final review — a `RUN SUMMARY` card per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. Unlike a phase gate it's a **handoff, not an approve/revise choice**: the autonomous run is done and the merge decision is now the human's. Keep the spine — what's done → what's left for you → your read.
 

@@ -21,6 +21,8 @@ The same value is called `<BUG_PATH>` under `bugs/`. Same rules.
 
 **Two things live at `<REQ_PATH>` (1.9.0):** the **record** `<REQ_PATH>.md` — one committed file, written once at wrap-up, the item's permanent history — and the **working set** `<REQ_PATH>/` — every artifact the pipeline produced, local and gitignored, deleted on `merged` when the user says so. Skills write pipeline artifacts into the folder and the record beside it; nothing links *into* the folder from outside it, because on a teammate's clone the folder does not exist.
 
+The working set of a REQ holds `requirement.md`, `architecture.md` (the plan, brought up to date by `/wrapup` step 1b — `## As built` beside an untouched `## Blast radius`), `exploration.md`, `architecture-adversary.md`, `tasks/`, `commits-draft.md`, `verify-output.md`, `verification.md`, `review-log.md`, `review-packet.md`, `lesson-candidates.md`, `debrief.md` (the story, rewritten before every gate's marker since 1.15), `pr-draft.md`, `merge-checklist.md`, `source-writeback.md`, `pipeline-state.json` and `.awaiting-approval`. A bug's holds `bug.md` and `investigation.md` instead of the spec and design, and no `debrief.md`. What must outlive the folder is copied into the record: since 1.15 that includes `## Design as built` (the diagram and the deviations from the plan) and `## Story` (what to say to your lead, what to watch).
+
 ## The shapes
 
 A vault holds all of these at once, forever. Which one a *new* folder gets is set by `config.yml` → `layout.partition`; which ones a vault *contains* is whatever its history left behind.
@@ -106,7 +108,7 @@ find .adlc/specs -maxdepth 4 -type f -name 'REQ-042-*.md'
 
 Strip `.adlc/` and `.md` and you have `<REQ_PATH>` again — so a skill that needs the item's history after the working set is gone (`/bugfix` appending to `## Later`, `/spec` looking for prior art, `/status` listing merged work) resolves exactly as before, minus the folder. **Zero folders and one record** means *merged and cleaned* — a terminal state, never something to recover or re-create. **One folder and one record** means merged, working set kept. **One folder, no record** means in flight (or pre-1.9.0 history).
 
-A record is written once by the wrap-up step that produced it and never edited afterwards, except its `## Later` section, which is append-only. Everything else about the item lives in `knowledge/` and is linked from the record by ID or anchor.
+A record is written once by the wrap-up step that produced it (≤8KB — the budget hook refuses more) and never edited afterwards, except: in the same `/wrapup` run, step 7c fills `## Goal` and `## Story` from the ship story; the ship gate's `approve` adds the phase-5 line to `## Trail` (before the merge, so the edit reaches the repo in the PR); `merged` fills the header's status and date; and `## Later` is append-only. Everything else about the item lives in `knowledge/` and is linked from the record by ID or anchor.
 
 ## `mint(scheme)` → new ID
 
@@ -269,7 +271,7 @@ toolkit:
 Ask one question: *does this outlive the REQ folder?*
 
 - **No** → it goes inside `<REQ_PATH>/` (the working set, local by default since 1.9.0 — nothing to add to the gitignore).
-- **Yes, and it is about this one item** → it is a section of the record `<REQ_PATH>.md`, ≤6KB in total, IDs and links only.
+- **Yes, and it is about this one item** → it is a section of the record `<REQ_PATH>.md`, ≤8KB in total, IDs and links only.
 - **Yes, and it is about the codebase** → it goes in `knowledge/`, `architecture/`, or `context/`, it is never partitioned, and it refers back by **ID**.
 
 ## When you change this file

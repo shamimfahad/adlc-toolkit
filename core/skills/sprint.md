@@ -121,6 +121,8 @@ The launch confirmation; hard-stop gates; critical/major findings; every HALT an
 
 ### The ledger — visibility without interruption
 
+**The story goes with every gate a person decides.** A `pipeline-runner`'s phase skills write no story at gates 1–4 (spec, architect, implement, review). Before one of those gates enters the human queue — every gate in `manual` and `assisted`; in `auto`, each exception above — write its story: `/debrief` steps 1–4 for that REQ (`$TOOLKIT_PATH/core/skills/debrief.md`) with `--gate <phase>`, no ask put and nothing recorded (debrief step 2). **The ship story is the runner's**: its `/wrapup` always runs step 7c (the ask skipped, `skip` recorded), which writes the story and fills the record's `## Goal` and `## Story`, so every ship gate reaches the queue with its story — do not write it again. The cockpit draws the story above that gate's options. A gate `auto` clears gets none — nobody reads it.
+
 Auto-cleared gates still show. Each queue render (and `status`) opens with a ledger of what was adjudicated since the last render, one line per verdict:
 
 ```
@@ -202,7 +204,7 @@ When the user clears gate N for REQ-X:
 5. The runner advances to its next phase.
 6. After the runner completes the next phase, it pauses at its next gate and the cycle repeats.
 
-If a gate response requires revisions (`revise`, `fix`), the runner applies them, rewrites the marker with the new options and counts, and re-emits the gate prompt for the same phase.
+If a gate response requires revisions (`revise`, `fix`), the runner applies them, rewrites the marker with the new options and counts, and re-emits the gate prompt for the same phase; before that gate returns to the queue, its story is rewritten — by you at gates 1–4, as above; by the runner's `/wrapup` revise branch at ship.
 
 ### Cross-REQ concerns
 
@@ -259,7 +261,7 @@ When all REQs reach `merged` (or are aborted):
 
 - **The orchestrator itself runs no git writes.** Worktree creation and any commits/pushes happen inside the pipeline-runner agents, governed by `git.mode` (`.adlc/config.yml`, default `manual` — drafts only). Merges always happen via the user running each REQ's `merge-checklist.md`. The orchestrator's job is monitoring and queueing, not git.
 - **Worktree mode is forced.** `/sprint` ignores `config.yml.workflow.isolation` and always runs each REQ in an isolated worktree — parallelism cannot share a checkout. Each pipeline-runner records `isolation: "worktree"` in its REQ's `pipeline-state.json`.
-- **Runners never ask the predict-first or review-summary questions** (`autonomy.predict_first`, `autonomy.review_summary`, 1.11): a `pipeline-runner` has no one to ask. The cockpit shows those sections only for REQs that ran under `/proceed`.
+- **Runners never ask the predict-first or review-summary questions** (`autonomy.predict_first`, `autonomy.review_summary`, 1.11), nor the story's reader question: a `pipeline-runner` has no one to ask. The cockpit shows those sections only for REQs that ran under `/proceed`. Runners write no story at gates 1–4 — you write those for the gates a person decides (*Gate adjudication*) — but a runner's `/wrapup` always writes the ship story (7c).
 - **You never collapse multiple gates into one human approval.** "approve all" is not a valid command in any mode. In `manual` and `assisted`, each gate is the user's discrete decision; in `auto`, each gate is individually adjudicated and logged. If queue volume is the pain, the answer is the `autonomy.gates` dial, not a bigger rubber stamp.
 - **You route verdicts; you don't render them.** The fast path is deterministic; everything ambiguous goes to the decision-maker as a real sub-agent. Never approve a slow-path gate from your own judgment, and never run the decision-maker inline.
 - **You never override a runner.** If a pipeline-runner reports a phase complete with a finding the user should see, you surface it — you don't paper over it to keep the sprint moving.

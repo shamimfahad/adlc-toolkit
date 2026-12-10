@@ -273,8 +273,10 @@ function sessionStartCompact(ev, vault) {
     const n = Number(active.phase) || 1;
     const live = awaiting || active.gate !== 'cleared' ? n : Math.min(5, n + 1);
     const skill = active.kind === 'bugfix' ? 'bugfix' : active.kind === 'task' ? 'task' : { 1: 'spec', 2: 'architect', 3: 'implement', 4: 'review', 5: 'wrapup' }[live];
-    // /wrapup runs /debrief before the ship card (step 7c), so a compaction there needs both skills back.
-    const skills = skill ? [skill, ...(skill === 'wrapup' ? ['debrief'] : [])] : [];
+    // Every phase skill of a REQ runs /debrief right before its gate card (1.15: spec 4a, architect 8a, implement 7a,
+    // review 7a, wrapup 7c), so a compaction there needs both skills back. /bugfix and /task write no story.
+    // core/DEBRIEF-GATES.md is not listed: the debrief skill reads its one gate section itself.
+    const skills = skill ? [skill, ...(skill === 'bugfix' || skill === 'task' ? [] : ['debrief'])] : [];
     const kit = posix.join(norm(dirname(fileURLToPath(import.meta.url))), '../../../..');
     lines.push(`- **Re-read before acting** (a skill comes back from compaction cut at ~5,000 tokens): ${skills.map(s => `\`${kit}/core/skills/${s}.md\`, `).join('')}\`${kit}/core/GATE-PROTOCOL.md\`${awaiting ? `, and the marker \`.adlc/${active.dir}/.awaiting-approval\` — it lists the gate's options` : ''}.`);
   } else lines.push('- No non-terminal work item found in `.adlc/specs` or `.adlc/bugs`.');

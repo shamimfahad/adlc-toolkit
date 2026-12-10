@@ -11,8 +11,11 @@
 //     SubagentStart         phases[n].agents += { id, type, startedAt }
 //     SubagentStop          fills endedAt, task, verdict (first line of the last message), transcript
 //     Stop                  when .awaiting-approval exists: opens a gate round { at, card, ask } for the skill to close;
-//                           the card's GATE header names the REQ; an `ASK ·` turn (predict, summary) or a
-//                           `DEBRIEF ·` turn (the debrief's ask or its story) is not a gate
+//                           the card's GATE header names the REQ; an `ASK ·` turn (the summary ask, or the
+//                           predict ask's text form on an assistant with no question dialog) or a `DEBRIEF ·`
+//                           turn (`/debrief` run on its own) is not a gate. The story's ask has no text form. On
+//                           Claude predict and the story's ask are question dialogs (GATE-PROTOCOL → The trail
+//                           → Asks), so no Stop turn carries them
 //
 //   cli   (node adlc-trail.mjs <cmd> …, also `node scripts/adlc.mjs trail <cmd> …`):
 //     gate     --req <id|path> --decision <approve|revise|fix|abort|merged|reframe|predict|summary|debrief|…> [--note "<the reply, verbatim>"] [--viewed <n/m>] [--by <name>] [--phase <n>]
@@ -20,8 +23,9 @@
 //     reader   --req <id|path> [--by <name>]   the debrief's reader condition: `cold|warm|handover — <why>` (readerOf)
 //     findings --req <id|path> --json '[{"id","severity","decision","reason"}]' | --file <path>
 //     show     --req <id|path>
-//     stats    [--all | --json]     did the evidence change behaviour: viewed ratios, predict/summary/debrief asks, findings without a location,
-//                                    answers sent from the cockpit vs typed, compactions at gates (1.12)
+//     stats    [--all | --json]     did the evidence change behaviour: viewed ratios, predict/summary/debrief asks (predict: answered ·
+//                                    unsure · skipped, 1.15), findings without a location, answers sent from the cockpit vs typed,
+//                                    compactions at gates (1.12)
 //
 // The hook stamps the mechanical fields; the skill writes the semantic ones. Disjoint keys,
 // one lock. Everything is bounded: verdicts and notes are cut, agents per phase are capped,
@@ -477,6 +481,8 @@ const section = (md, heading) => {
 const POINTER = /[\w./\\-]+\.[A-Za-z]{1,8}(?::\d+)?/;
 const ratio = (n, m) => (m ? n / m : null);
 const pct = (x) => (x === null ? '—' : `${Math.round(x * 100)}%`);
+/** A predict ask's outcome from its note (1.15): `skip` (skipped, dismissed or failed) · `unsure` (could not guess yet) · anything else, a guess. */
+const askOutcome = (note) => { const n = String(note ?? '').trim().toLowerCase(); return n === 'skip' ? 'skipped' : n === 'unsure' ? 'unsure' : 'answered'; };
 
 /** One item's evidence facts, from its working set (pipeline-state.phases + files) or its record (## Trail). */
 function evidenceOf(folder, recordPath) {
@@ -496,7 +502,7 @@ function evidenceOf(folder, recordPath) {
           // `via` is written by every 1.12 `trail gate`; a decided round without it predates 1.12.
           if (!ASK_DECISIONS.has(g.decision)) f.rounds.push({ phase: k, decided: !!g.decision, via: g.decision ? (g.via === 'pane' || g.via === 'typed' ? g.via : 'unknown') : null, compactions: Number(g.compactions) || 0 });
           if (!g.decision) continue;
-          if (g.decision === 'predict') { f.predict = g.note === 'skip' ? 'skipped' : 'answered'; continue; }
+          if (g.decision === 'predict') { f.predict = askOutcome(g.note); continue; }
           if (g.decision === 'summary') { f.summary = g.note === 'skip' ? 'skipped' : 'answered'; continue; }
           if (g.decision === 'debrief') { f.debrief = g.note === 'skip' ? 'skipped' : 'answered'; continue; }
           if (k === 3 || k === 4) { const m = /^(\d+)\/(\d+)$/.exec(g.viewed ?? ''); f.answers.push({ phase: k, decision: g.decision, viewed: m ? ratio(Number(m[1]), Number(m[2])) : null, raw: g.viewed ?? null }); }
@@ -527,25 +533,31 @@ function evidenceOf(folder, recordPath) {
     f.phase = 5; f.architect = true; f.ship = true;
     const trail = section(md, 'Trail') ?? '';
     for (const line of trail.split('\n')) {
-      const m = /^-\s*(\d)\s+\w+\s+·\s+\d+\s+rounds?\s+\((.*?)\)/.exec(line.trim());
+      // `- 3 implement · 2 rounds (…)`; a pre-1.15 record may put an ask before the count (`· predict "explore" · 1 round`).
+      const m = /^-\s*(\d)\s+\w+\s+·\s+(?:\w+\s+"[^"]*"\s+·\s+)*\d+\s+rounds?\s+\((.*?)\)/.exec(line.trim());
       if (m) {
         const k = Number(m[1]);
         for (const part of m[2].split('→')) {
-          const d = part.trim();
+          // An ask is never a round. A pre-1.15 record could write one inside the parentheses, before the
+          // round it preceded (`predict "skip" · approve · via pane`); drop it here, its outcome is read below.
+          const d = part.trim().replace(/^(?:(?:predict|summary|debrief)\s+"[^"]*"\s*(?:·\s*|$))+/, '');
+          if (!d) continue;
           const v = /viewed\s+(\d+)\/(\d+)/.exec(d);
           // 1.12 adds `· via pane` / `· typed` and `· N compactions` after viewed; a pre-1.12 record has neither, so its rounds are `unknown`.
           const decision = d.replace(/\s*·\s*(?:viewed|via|typed|\d+ compactions?)\b.*$/, '').trim();
-          if (decision === 'predict') { f.predict = 'answered'; continue; }
-          if (decision === 'summary') { f.summary = 'answered'; continue; }
-          if (decision === 'debrief') { f.debrief = 'answered'; continue; }
+          if (ASK_DECISIONS.has(decision.split(/\s+/)[0])) continue; // an unquoted ask written as a round
           const c = /·\s*(\d+) compactions?\b/.exec(d);
           f.rounds.push({ phase: k, decided: true, via: /·\s*via pane\b/.test(d) ? 'pane' : /·\s*typed\b/.test(d) ? 'typed' : 'unknown', compactions: c ? Number(c[1]) : 0 });
           if (k === 3 || k === 4) f.answers.push({ phase: k, decision, viewed: v ? ratio(Number(v[1]), Number(v[2])) : null, raw: v ? `${v[1]}/${v[2]}` : null });
         }
       }
-      if (/\bpredict\b.*"/.test(line) && !f.predict) f.predict = 'answered';
-      if (/\bsummary\b.*"/.test(line) && !f.summary) f.summary = 'answered';
-      if (/\bdebrief\b.*"/.test(line) && !f.debrief) f.debrief = 'answered';
+      // Asks (1.15 grammar): their own clause, `· asks: predict "…" · summary "…" · debrief "…"`, each note quoted.
+      // The same `<ask> "<note>"` shape is read wherever an older record put it (REQ-001: `· predict "explore" · 1 round`).
+      // A note runs to the `"` that ends its clause (before `·`, `)` or the line's end), so a hand-edited `"` inside it holds.
+      for (const a of line.matchAll(/\b(predict|summary|debrief)\s+"(.*?)"\s*(?=·|\)|$)/g)) {
+        const k = a[1];
+        if (!f[k]) f[k] = k === 'predict' ? askOutcome(a[2]) : a[2].trim() === 'skip' ? 'skipped' : 'answered';
+      }
     }
     f.behaviour = section(md, 'Behaviou?r') !== null ? true : null;
   }
@@ -573,8 +585,8 @@ function stats(vault, argv) {
   const out = {
     items: all.length, inFlight: all.filter((it) => it.source === 'folder').length, records: all.filter((it) => it.source === 'record').length,
     viewed: { answers: answers.length, counted: counted.length, mean, lowApprovals: low.map((a) => ({ id: a.id, phase: a.phase, viewed: a.raw })) },
-    predict: { gates: arch.length, asked: asked(arch, 'predict').length, answered: arch.filter((it) => it.predict === 'answered').length },
-    summary: { gates: ship.length, asked: asked(ship, 'summary').length, answered: ship.filter((it) => it.summary === 'answered').length },
+    predict: { gates: arch.length, asked: asked(arch, 'predict').length, answered: arch.filter((it) => it.predict === 'answered').length, unsure: arch.filter((it) => it.predict === 'unsure').length, skipped: arch.filter((it) => it.predict === 'skipped').length },
+    summary: { gates: ship.length, asked: asked(ship, 'summary').length, answered: ship.filter((it) => it.summary === 'answered').length, skipped: ship.filter((it) => it.summary === 'skipped').length },
     debrief: { items: all.length, asked: asked(all, 'debrief').length, skipped: all.filter((it) => it.debrief === 'skipped').length },
     pointers: { findingsWithoutWhere: noWhere.flatMap((it) => it.noWhere.map((fid) => `${it.id} ${fid}`)) },
     behaviour: { specs: specs.length, present: specs.filter((it) => it.behaviour).length },
@@ -587,8 +599,8 @@ function stats(vault, argv) {
     `GATE EVIDENCE · ${out.items} items (${out.inFlight} in flight, ${out.records} records)`,
     `viewed      ${out.viewed.answers} answers at implement/review · ${out.viewed.counted} carry a count · mean ${pct(mean)}` +
       (low.length ? ` · ${low.length} approved under 50%: ${low.slice(0, 4).map((a) => `${a.id} (${a.raw})`).join(', ')}${low.length > 4 ? '…' : ''}` : counted.length ? ' · none approved under 50%' : ''),
-    `predict     ${out.predict.asked} of ${out.predict.gates} architect gates asked · ${out.predict.answered} answered`,
-    `summary     ${out.summary.asked} of ${out.summary.gates} ship gates asked · ${out.summary.answered} answered`,
+    `predict     ${out.predict.asked} of ${out.predict.gates} architect gates asked · ${out.predict.answered} answered · ${out.predict.unsure} unsure · ${out.predict.skipped} skipped`,
+    `summary     ${out.summary.asked} of ${out.summary.gates} ship gates asked · ${out.summary.answered} answered · ${out.summary.skipped} skipped`,
     `debrief     ${out.debrief.asked} of ${out.debrief.items} items asked · ${out.debrief.skipped} skipped`,
     `pointers    findings with no location: ${out.pointers.findingsWithoutWhere.length}` + (out.pointers.findingsWithoutWhere.length ? ` (${out.pointers.findingsWithoutWhere.slice(0, 6).join(', ')}${out.pointers.findingsWithoutWhere.length > 6 ? '…' : ''})` : ''),
     `behaviour   ${out.behaviour.present} of ${out.behaviour.specs} in-flight specs carry ## Behaviour`,

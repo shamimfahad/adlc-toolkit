@@ -27,3 +27,6 @@ dist/
 .adlc/bugs/**/last-seen.json
 .adlc/sprints/**/*.json
 .adlc/ui-auth.env
+
+# macOS Finder metadata
+.DS_Store

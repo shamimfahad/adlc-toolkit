@@ -119,3 +119,7 @@ What could go wrong. What we're betting on. What we'd do if the bet fails.
 - Components: {{COMPONENT_LINKS}}
 - Lessons checked: {{LESSON_LINKS}}
 - ADRs: {{ADR_LINKS}}
+
+## As built
+
+_Left empty while planning. `/wrapup` step 1b fills it with two tables — the files the diff touched (`path · planned? · +/-`) and the deviations from the plan (`planned → built · decided at · why`) — and marks each task in the Task DAG `done`, `changed`, `dropped` or `added`. `## Blast radius` above stays as planned._

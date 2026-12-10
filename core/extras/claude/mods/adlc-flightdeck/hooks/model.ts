@@ -91,6 +91,49 @@ export function parseDispatch(text: string): { req: string | null; task: string 
 
 const base = (p: string) => p.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? p
 export const clip = (s: string, n: number) => (n <= 0 ? '' : s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s)
+/** A path cut from the left, so the file name survives. */
+export const clipLeft = (s: string, n: number) => (n <= 0 ? '' : s.length > n ? `…${s.slice(s.length - n + 1)}` : s)
+
+/**
+ * Word-wraps `text` to `w` columns. The gate page pre-wraps every line with it so each drawn row is one
+ * `<Text wrap="truncate-end">` and the page's height is known by construction (D8: the engine has no measuring API).
+ */
+export function wrapTo(text: string, w: number): string[] {
+  const out: string[] = []
+  const width = Math.max(1, w)
+  let cur = ''
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let rest = word
+    while (rest.length > width) { if (cur) { out.push(cur); cur = '' } out.push(rest.slice(0, width)); rest = rest.slice(width) }
+    if (!rest) continue
+    if (!cur) cur = rest
+    else if (cur.length + 1 + rest.length <= width) cur += ` ${rest}`
+    else { out.push(cur); cur = rest }
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+// ---------- markdown tables ----------
+// Here, not in evidence.ts: evidence.ts imports this module, so the debrief parser could not import it back.
+
+export type Table = { header: string[]; rows: string[][] }
+
+const tableCell = (s: string) => s.trim().replace(/\\\|/g, '|').replace(/^`(.*)`$/, '$1').trim()
+
+/**
+ * The first pipe table in `md` (leading and trailing pipes required), every row's cells unquoted; `\|` is a
+ * pipe inside a cell. The header is lower-cased for lookups unless `keepCase` (the story draws it as written).
+ */
+export function parseTable(md: string | null, keepCase = false): Table | null {
+  if (!md) return null
+  const lines = md.split('\n').map(l => l.trim()).filter(l => /^\|.*\|$/.test(l))
+  if (lines.length < 2) return null
+  const split = (l: string) => l.slice(1, -1).split(/(?<!\\)\|/).map(tableCell)
+  const header = split(lines[0] ?? '').map(h => (keepCase ? h : h.toLowerCase()))
+  const body = lines.slice(1).filter(l => !/^\|[\s:|-]+\|$/.test(l))
+  return { header, rows: body.map(split) }
+}
 
 /** What a tool call is, for colour on the timeline. */
 export function kindOf(tool: string): FlightKind {
@@ -354,7 +397,7 @@ export const isAskDecision = (d: string): d is AskDecision => (ASK_DECISIONS as 
 /** A round that answered the gate — anything but an ask. */
 export const isGateRound = (r: { decision: string }) => !isAskDecision(r.decision)
 
-// ---------- the debrief: debrief.md, parsed (core/skills/debrief.md writes it) ----------
+// ---------- the story: debrief.md, parsed (core/skills/debrief.md writes it, rewritten at every gate) ----------
 
 /** The eight labels, verbatim, in the order the skill writes them. */
 export const DEBRIEF_LABELS = [
@@ -362,10 +405,15 @@ export const DEBRIEF_LABELS = [
 ] as const
 export type DebriefLabel = (typeof DEBRIEF_LABELS)[number]
 export type DebriefReader = 'cold' | 'warm' | 'handover'
+/** The gate a story was written for (`gate:` in the head, 1.15); its tab is the phase of the same number. */
+export const STORY_GATES = ['spec', 'architect', 'implement', 'review', 'ship'] as const
+export type StoryGate = (typeof STORY_GATES)[number]
 export type DebriefHead = {
   /** The id only (REQ-002), as `idOf` gives it; the folder's slug is in `slug`. */
   req: string
   slug: string
+  /** The gate it was written at; null on a 0.10.0 file, which shows on the ship tab. */
+  gate: StoryGate | null
   forWho: string
   reader: DebriefReader
   /** The evidence after `—`, without the `written … at …` tail. */
@@ -373,9 +421,23 @@ export type DebriefHead = {
   written: string | null
   sha: string | null
 }
-export type DebriefSection = { label: DebriefLabel; lines: string[] }
 /** One `◆` (planned) or `◇` (unplanned) row of WHAT CHANGED: `path[:line] — what — why`. */
 export type DebriefFile = { planned: boolean; path: string; line?: number; what: string; why: string }
+/**
+ * A section's body, split into what draws differently: prose lines, a pipe table (header as written), a fence
+ * (a Mermaid diagram or code), and WHAT CHANGED's `◆/◇` file rows. In source order.
+ */
+export type StoryBlock =
+  | { kind: 'text'; lines: string[] }
+  | { kind: 'table'; header: string[]; rows: string[][] }
+  | { kind: 'fence'; lang: string; src: string }
+  | { kind: 'files'; rows: DebriefFile[] }
+export type DebriefSection = {
+  label: DebriefLabel
+  /** Every non-blank line but the file rows, fences included (the 0.10.0 shape; the gist reads it). */
+  lines: string[]
+  blocks: StoryBlock[]
+}
 export type Debrief = {
   head: DebriefHead | null
   sections: DebriefSection[]
@@ -385,19 +447,23 @@ export type Debrief = {
   before: string[]
 }
 
-const DEBRIEF_HEAD = new RegExp(`^[ \\t]*(?:#+\\s*|\\*\\*)?DEBRIEF · (${ID_SRC})([\\w-]*) · for: (.+?) · reader: (cold|warm|handover)\\b(.*)$`)
+const DEBRIEF_HEAD = new RegExp(`^[ \\t]*(?:#+\\s*|\\*\\*)?DEBRIEF · (${ID_SRC})([\\w-]*)(?: · gate: (${STORY_GATES.join('|')}))? · for: (.+?) · reader: (cold|warm|handover)\\b(.*)$`)
 const DEBRIEF_LABEL = new RegExp(`^[ \\t]*(?:#+\\s+|\\*\\*)?(${DEBRIEF_LABELS.join('|')})(?:\\*\\*)?:?[ \\t]*$`)
 const DEBRIEF_WRITTEN = /(?:^|\s*·\s*|\s+)written (\S+) at ([0-9a-f]{4,40})\s*$/i
 const DEBRIEF_FILE = /^\s*([◆◇])\s*(.*)$/
+const FENCE = /^\s*```\s*([\w-]*)/
+const PIPE_LINE = /^\s*\|.*\|\s*$/
+const TABLE_SEP = /^\s*\|[\s:|-]+\|\s*$/
 
 function debriefHead(m: RegExpExecArray): DebriefHead {
-  let rest = (m[5] ?? '').replace(/\*\*\s*$/, '').trim()
+  let rest = (m[6] ?? '').replace(/\*\*\s*$/, '').trim()
   let written: string | null = null
   let sha: string | null = null
   const w = DEBRIEF_WRITTEN.exec(rest)
   if (w) { written = w[1] ?? null; sha = w[2] ?? null; rest = rest.slice(0, w.index).trim() }
   return {
-    req: m[1] ?? '', slug: (m[2] ?? '').replace(/^-/, ''), forWho: (m[3] ?? '').trim(), reader: m[4] as DebriefReader,
+    req: m[1] ?? '', slug: (m[2] ?? '').replace(/^-/, ''), gate: (m[3] as StoryGate | undefined) ?? null,
+    forWho: (m[4] ?? '').trim(), reader: m[5] as DebriefReader,
     why: rest.replace(/^[—–-]\s*/, '').trim(), written, sha,
   }
 }
@@ -414,37 +480,359 @@ function debriefFile(mark: string, body: string): DebriefFile {
 }
 
 /**
- * Splits debrief.md into its head, its labelled sections and the WHAT CHANGED file rows.
- * Tolerant by design: CRLF, a missing head, missing or repeated sections all parse; a label
- * it does not know stays a plain line of the section before it. Never throws.
+ * A section's raw lines (`null` = a blank line outside a fence) → blocks. Fences first (on/off), then
+ * contiguous pipe-line runs (each its own table, so two tables never merge and a pipe inside a fence is code),
+ * then contiguous `◆/◇` rows in WHAT CHANGED; the rest is prose, one text block per run between them.
+ */
+function blocksOf(raw: (string | null)[], label: DebriefLabel): StoryBlock[] {
+  const out: StoryBlock[] = []
+  const text = (l: string) => {
+    const last = out[out.length - 1]
+    if (last?.kind === 'text') last.lines.push(l)
+    else out.push({ kind: 'text', lines: [l] })
+  }
+  for (let i = 0; i < raw.length;) {
+    const l = raw[i]
+    if (l === null || l === undefined) { i++; continue }
+    const f = FENCE.exec(l)
+    if (f) {
+      const src: string[] = []
+      for (i++; i < raw.length && !FENCE.test(raw[i] ?? ''); i++) src.push(raw[i] ?? '')
+      i++ // the closing fence (an unclosed one runs to the end)
+      out.push({ kind: 'fence', lang: (f[1] ?? '').toLowerCase(), src: src.join('\n').replace(/\s+$/, '') })
+      continue
+    }
+    if (PIPE_LINE.test(l)) {
+      const run: string[] = []
+      for (; i < raw.length && PIPE_LINE.test(raw[i] ?? ''); i++) run.push(raw[i] ?? '')
+      // A separator row after body rows starts the next table (its header is the row above): two tables with no
+      // blank line between them never merge into one.
+      const chunks: string[][] = [[]]
+      for (const r of run) {
+        const cur = chunks[chunks.length - 1] as string[]
+        if (TABLE_SEP.test(r) && cur.length >= 3 && TABLE_SEP.test(cur[1] ?? '')) chunks.push([cur.pop() as string, r])
+        else cur.push(r)
+      }
+      for (const c of chunks) {
+        const t = c.length > 1 ? parseTable(c.join('\n'), true) : null
+        if (t) out.push({ kind: 'table', header: t.header, rows: t.rows })
+        else c.forEach(text)
+      }
+      continue
+    }
+    if (label === 'WHAT CHANGED' && DEBRIEF_FILE.test(l)) {
+      const rows: DebriefFile[] = []
+      for (let m = DEBRIEF_FILE.exec(raw[i] ?? ''); m && i < raw.length; m = DEBRIEF_FILE.exec(raw[++i] ?? '')) rows.push(debriefFile(m[1] ?? '◆', m[2] ?? ''))
+      out.push({ kind: 'files', rows })
+      continue
+    }
+    text(l)
+    i++
+  }
+  return out
+}
+
+/**
+ * Splits debrief.md into its head, its labelled sections (each also as blocks) and the WHAT CHANGED file rows.
+ * Tolerant by design: CRLF, a missing head, a head without `gate:` (0.10.0), missing or repeated sections all
+ * parse; a label it does not know stays a plain line of the section before it. Never throws.
  */
 export function parseDebrief(text: string): Debrief {
   const out: Debrief = { head: null, sections: [], files: [], before: [] }
   if (typeof text !== 'string' || !text) return out
+  const raws = new Map<DebriefSection, (string | null)[]>()
   let current: DebriefSection | null = null
   let fenced = false
-  for (const raw of text.split(/\r?\n|\r/)) {
-    const line = raw.replace(/\s+$/, '')
-    if (!line.trim()) continue
-    if (/^\s*```/.test(line)) fenced = !fenced
-    if (!fenced && !/^\s*```/.test(line)) {
+  for (const rawLine of text.split(/\r?\n|\r/)) {
+    const line = rawLine.replace(/\s+$/, '')
+    if (!line.trim()) { if (current) raws.get(current)?.push(fenced ? '' : null); continue }
+    const isFence = /^\s*```/.test(line)
+    if (isFence) fenced = !fenced
+    if (!fenced && !isFence) {
       if (!out.head && !current) {
         const m = DEBRIEF_HEAD.exec(line)
         if (m) { out.head = debriefHead(m); continue }
       }
       const s = DEBRIEF_LABEL.exec(line)
       if (s) {
-        current = { label: s[1] as DebriefLabel, lines: [] }
+        current = { label: s[1] as DebriefLabel, lines: [], blocks: [] }
         out.sections.push(current)
+        raws.set(current, [])
         continue
       }
       const f = current?.label === 'WHAT CHANGED' ? DEBRIEF_FILE.exec(line) : null
-      if (f) { out.files.push(debriefFile(f[1] ?? '◆', f[2] ?? '')); continue }
+      if (f && current) { out.files.push(debriefFile(f[1] ?? '◆', f[2] ?? '')); raws.get(current)?.push(line); continue }
     }
-    if (current) current.lines.push(line)
+    if (current) { current.lines.push(line); raws.get(current)?.push(line) }
     else out.before.push(line.trim())
   }
+  for (const s of out.sections) s.blocks = blocksOf(raws.get(s) ?? [], s.label)
   return out
+}
+
+/** `spec` → 1 … `ship` → 5; a number passes through; anything else is null. */
+export function gateNumber(gate: StoryGate | string | number | null | undefined): number | null {
+  if (typeof gate === 'number') return gate >= 1 && gate <= 5 ? gate : null
+  const i = (STORY_GATES as readonly string[]).indexOf(gate ?? '')
+  return i >= 0 ? i + 1 : null
+}
+
+/** D7: before implement nothing has changed yet — gates 1–2 draw two labels in the future tense. One label set on disk. */
+const FUTURE: Record<string, string> = { 'WHAT CHANGED': 'WHAT WILL CHANGE', 'WHAT WAS CHECKED': 'WHAT WILL BE CHECKED' }
+const SHORT: Record<string, string> = { 'WHAT WAS CHECKED': 'CHECKED', 'WHAT TO WATCH': 'WATCH', 'SAY IT TO YOUR LEAD': 'SAY IT', 'QUESTIONS YOU MAY GET': 'QUESTIONS' }
+const SHORT_FUTURE: Record<string, string> = { 'WHAT CHANGED': 'WILL CHANGE', 'WHAT WAS CHECKED': 'TO CHECK' }
+const future = (gate: StoryGate | string | number | null | undefined) => { const n = gateNumber(gate); return n !== null && n <= 2 }
+/** The label as the reader sees it at that gate. */
+export const displayLabel = (label: string, gate: StoryGate | string | number | null | undefined) => (future(gate) ? FUTURE[label] ?? label : label)
+/** The label in the section list (below 110 columns): its first words. */
+export const shortLabel = (label: string, gate: StoryGate | string | number | null | undefined) =>
+  (future(gate) ? SHORT_FUTURE[label] : undefined) ?? SHORT[label] ?? label
+
+/**
+ * The nodes a Mermaid diagram draws, for the ≤5 rule (design-system principle 5: box diagrams only at five nodes or
+ * fewer). Flowcharts count distinct node ids (shapes, edge labels, `&` and subgraph lines understood); sequence
+ * diagrams count participants. A best effort: a diagram it cannot read counts high enough to be shown as source.
+ */
+export function nodeCount(src: string): number {
+  const lines = src.split(/\r?\n/).map(l => l.replace(/%%.*$/, '').trim()).filter(Boolean)
+  if (!lines.length) return 0
+  const ids = new Set<string>()
+  if (/^sequenceDiagram\b/.test(lines[0] ?? '')) {
+    for (const l of lines.slice(1)) {
+      const p = /^(?:participant|actor)\s+([\w.]+)/.exec(l)
+      if (p) { ids.add(p[1] ?? ''); continue }
+      const m = /^([\w.]+)\s*--?(?:>>|>|x|\))[+-]?\s*([\w.]+)\s*:/.exec(l)
+      if (m) { ids.add(m[1] ?? ''); ids.add(m[2] ?? '') }
+    }
+    return ids.size
+  }
+  const body = /^(?:graph|flowchart)\b/.test(lines[0] ?? '') ? lines.slice(1) : /^[a-zA-Z]+Diagram\b|^(?:classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|timeline)/.test(lines[0] ?? '') ? null : lines
+  if (!body) return 99 // a kind mermaid-ascii does not draw
+  for (const l of body) {
+    if (/^(?:subgraph|end|classDef|class|style|linkStyle|click|direction)\b/.test(l)) continue
+    let bare = l.replace(/"[^"]*"/g, '').replace(/\|[^|]*\|/g, ' ')
+      .replace(/--\s+[^->]+?\s+-->/g, '-->').replace(/-\.\s+[^.]+?\s+\.->/g, '-.->').replace(/==\s+[^=]+?\s+==>/g, '==>')
+      .replace(/(\w)>[^\]]*\]/g, '$1')
+    for (let prev = ''; prev !== bare;) { prev = bare; bare = bare.replace(/\[[^[\]]*\]|\([^()]*\)|\{[^{}]*\}/g, '') }
+    for (const tok of bare.split(/\s*(?:--[ox]|<?-{2,}>?|<?={2,}>?|<?-\.+->?|~~~|&|;)\s*/)) {
+      const id = /^([A-Za-z0-9_]+)/.exec(tok.trim())?.[1]
+      if (id) ids.add(id)
+    }
+  }
+  return ids.size
+}
+
+// ---------- the story on the gate page: rows by construction, folded to fit (D8) ----------
+
+/** One column a story table keeps: its source index, width, and how it draws. */
+export type TableCol = { i: number; w: number; right: boolean; path: boolean }
+
+const NUMBERISH = /^[+−-]?\d[\d.,]*\s*(?:%|[kKMs]|ms)?$|^\+\d+\s*[−-]\d+$/
+const PATHISH = /^[^\s]*[\w-]+\/[^\s]+$|^[^\s/]+\.[a-z]{1,5}(?::\d+)?$/i
+
+/**
+ * How a pipe table fits `colW` columns: numbers right, paths clipped from the left (so the file name survives),
+ * and columns dropped from the right (the lowest priority) when even their minimum widths do not fit; the first
+ * column always stays. Widest columns give way first; the last kept column takes what is left.
+ */
+export function tablePlan(t: Table, colW: number, gap = 2): { cols: TableCol[]; dropped: string[] } {
+  const n = Math.max(t.header.length, ...t.rows.map(r => r.length))
+  const all: (TableCol & { nat: number; min: number })[] = Array.from({ length: n }, (_, i) => {
+    const body = t.rows.map(r => r[i] ?? '').filter(Boolean)
+    const nat = Math.min(48, Math.max(1, (t.header[i] ?? '').length, ...body.map(c => plainCell(c).length)))
+    const path = body.length > 0 && body.every(c => PATHISH.test(plainCell(c)))
+    return { i, w: nat, nat, min: Math.min(nat, path ? 14 : 8), right: body.length > 0 && body.every(c => NUMBERISH.test(plainCell(c))), path }
+  })
+  const fits = (cs: typeof all, key: 'min' | 'w') => cs.reduce((a, c) => a + c[key], 0) + gap * Math.max(0, cs.length - 1) <= colW
+  const kept = [...all]
+  while (kept.length > 1 && !fits(kept, 'min')) kept.pop()
+  while (!fits(kept, 'w')) {
+    const widest = kept.reduce<(typeof all)[number] | null>((a, c) => (c.w > c.min && (!a || c.w > a.w) ? c : a), null)
+    if (!widest) break
+    widest.w -= 1
+  }
+  const used = kept.reduce((a, c) => a + c.w, 0) + gap * Math.max(0, kept.length - 1)
+  const last = kept[kept.length - 1]
+  if (last && used < colW) last.w += colW - used
+  if (last && kept.length === 1) last.w = Math.max(1, colW)
+  return { cols: kept.map(({ i, w, right, path }) => ({ i, w, right, path })), dropped: all.slice(kept.length).map(c => t.header[c.i] ?? '') }
+}
+const plainCell = (s: string) => s.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]*)`/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+
+/** A table cell sized to its column: clipped (paths from the left), numbers padded to the right. */
+export function fitCell(text: string, col: TableCol): string {
+  const s = plainCell(text)
+  const room = Math.max(1, col.w)
+  const cut = col.path ? clipLeft(s, room) : clip(s, room)
+  return col.right ? cut.padStart(room) : cut
+}
+
+/**
+ * One row the gate page draws, as data: the renderer turns each into one element of exactly the rows `rowsOf`
+ * counts (a `code` row is one `<Code wrap="truncate-end">` of `lines.length` rows; everything else one row).
+ */
+export type StoryRow =
+  | { kind: 'text'; text: string; tone?: string; head?: boolean }
+  | { kind: 'thead'; cells: string[]; cols: TableCol[] }
+  | { kind: 'trow'; cells: string[]; cols: TableCol[]; raw: string[] }
+  | { kind: 'code'; lang: string; lines: string[] }
+  | { kind: 'art'; text: string }
+  | { kind: 'note'; text: string; faint?: boolean }
+  /** A `Q … → answer (pointer)` line of QUESTIONS YOU MAY GET, wide: question · answer, the pointer raw (the renderer links it). */
+  | { kind: 'qa'; q: string; a: string; ptr: string | null }
+  | { kind: 'fhead'; narrow: boolean }
+  | { kind: 'file'; file: DebriefFile; narrow: boolean }
+  | { kind: 'pair'; left: { text: string; tone?: string; head?: boolean }; right: { text: string; tone?: string; head?: boolean } }
+export const rowsOf = (r: StoryRow) => (r.kind === 'code' ? Math.max(1, r.lines.length) : 1)
+export const rowCount = (rows: readonly StoryRow[]) => rows.reduce((a, r) => a + rowsOf(r), 0)
+
+/** A Mermaid fence drawn by mermaid-ascii (from `scan()`, cached): its lines, `missing` / `failed`, or undefined while not drawn yet. */
+export type ArtOf = (src: string) => string[] | 'missing' | 'failed' | undefined
+export const MERMAID_MAX_NODES = 5
+export const NOTE_MISSING = 'mermaid-ascii not found — showing source'
+export const NOTE_FAILED = 'mermaid-ascii could not draw it — showing source'
+
+/**
+ * A section's blocks as rows at `colW` columns. Prose pre-wrapped; a table as a header row and one row per row
+ * (columns dropped by width, with a note naming them); a Mermaid fence of ≤5 nodes as its cached drawing, else
+ * its source (with a one-time note when the binary is missing or failed — `noted` carries "once" across sections);
+ * files as `mark · path · what · why`, or below 110 columns `mark · path · +/-`. `skipFiles`: the page draws its own
+ * files grid (implement FILES, review PLAN VS ACTUAL), so the story does not repeat it.
+ */
+export function storyLines(
+  blocks: readonly StoryBlock[], colW: number,
+  o: { art?: ArtOf; narrow?: boolean; foldAt?: number; skipFiles?: boolean; noted?: { done: boolean }; qa?: boolean } = {},
+): StoryRow[] {
+  const out: StoryRow[] = []
+  const w = Math.max(10, colW)
+  for (const b of blocks) {
+    if (b.kind === 'text') {
+      for (const l of b.lines) {
+        const qa = o.qa ? parseQa(plainCell(l)) : null
+        if (qa) out.push({ kind: 'qa', ...qa })
+        else out.push(...wrapTo(plainCell(l), w).map(text => ({ kind: 'text' as const, text })))
+      }
+    }
+    else if (b.kind === 'table') {
+      const { cols, dropped } = tablePlan(b, w)
+      out.push({ kind: 'thead', cells: cols.map(c => fitCell(b.header[c.i] ?? '', { ...c, right: false, path: false })), cols })
+      for (const r of b.rows) out.push({ kind: 'trow', cells: cols.map(c => fitCell(r[c.i] ?? '', c)), cols, raw: r })
+      if (dropped.length) out.push({ kind: 'note', text: clip(`${dropped.filter(Boolean).join(' · ')} dropped at this width`, w) })
+    } else if (b.kind === 'fence') {
+      const small = b.lang === 'mermaid' && nodeCount(b.src) <= MERMAID_MAX_NODES
+      const art = small ? o.art?.(b.src) : undefined
+      if (Array.isArray(art) && art.length) { out.push(...art.map(text => ({ kind: 'art' as const, text }))); continue }
+      out.push({ kind: 'code', lang: b.lang, lines: b.src ? b.src.split('\n') : [''] })
+      if ((art === 'missing' || art === 'failed') && o.noted && !o.noted.done) {
+        o.noted.done = true
+        out.push({ kind: 'note', text: art === 'missing' ? NOTE_MISSING : NOTE_FAILED, faint: true })
+      }
+    } else if (b.kind === 'files' && !o.skipFiles && b.rows.length) {
+      out.push({ kind: 'fhead', narrow: !!o.narrow })
+      for (const file of b.rows) out.push({ kind: 'file', file, narrow: !!o.narrow })
+      if (o.narrow) out.push({ kind: 'note', text: `what · why dropped below ${o.foldAt ?? 110} cols` })
+    }
+  }
+  return out
+}
+
+/**
+ * A QUESTIONS line `Q <question> → <answer> (<pointer>)` split into its parts; the trailing `(…)` is the pointer
+ * (raw: the renderer decides whether it is a `path[:line]` link). Any other line → null.
+ */
+export function parseQa(line: string): { q: string; a: string; ptr: string | null } | null {
+  const m = /^\s*Q\s+(.+?)\s*→\s*(.*?)\s*$/.exec(line)
+  if (!m) return null
+  const rest = m[2] ?? ''
+  const p = /^(.*?)\s*\(([^()]+)\)$/.exec(rest)
+  return p && p[1] ? { q: m[1] ?? '', a: p[1], ptr: (p[2] ?? '').trim() } : { q: m[1] ?? '', a: rest, ptr: null }
+}
+
+/** What a folded section shows after its label: the first prose line, else what its first block is. */
+export function storyGist(blocks: readonly StoryBlock[]): string {
+  const files = blocks.flatMap(b => (b.kind === 'files' ? b.rows : []))
+  if (files.length) {
+    const planned = files.filter(f => f.planned).length
+    return `${files.length} file${files.length === 1 ? '' : 's'} · ◆ ${planned} planned ◇ ${files.length - planned}`
+  }
+  for (const b of blocks) {
+    if (b.kind === 'text' && b.lines.length) return plainCell(b.lines[0] ?? '').trim()
+    if (b.kind === 'table') return `${b.rows.length} row${b.rows.length === 1 ? '' : 's'} · ${b.header.filter(Boolean).join(' · ')}`
+    if (b.kind === 'fence') return b.lang === 'mermaid' ? 'a diagram' : `${b.lang || 'code'} · ${b.src.split('\n').length} lines`
+  }
+  return ''
+}
+
+/** One block the gate page may fold: a story section or an evidence block. `rows`: unfolded, its head included; folded it is one row. */
+export type FitSection = { key: string; rows: number; keep: number; gist: string }
+export type StoryPlan = {
+  /** Keys drawn unfolded, in page order. */
+  open: string[]
+  /** Keys drawn as one `LABEL  gist ›` row. */
+  folded: string[]
+  /** An unfolded section cut to this many rows (its last a `… n more` row): only the one the reader unfolded last, when even it alone does not fit. */
+  cut: Record<string, number>
+  /** Gists clipped to the row. */
+  gists: Record<string, string>
+  rows: number
+  fits: boolean
+}
+
+/**
+ * D8: folds blocks bottom-up to one row each until they fit `budget` rows. Fold order: the lowest `keep` first,
+ * and among equals the lowest on the page first. The reader's unfolds (`open`, oldest first) fold last, the
+ * newest of them never while three rows are left for it: when it alone is too tall it is cut to fit. `solo` (below 110 columns) starts every
+ * block not in `open` folded — one section unfolded in place. `W` clips the gists (`headW` is the label's column).
+ */
+export function fitStory(
+  sections: readonly FitSection[], budget: number, W: number, open: readonly string[] = [],
+  o: { solo?: boolean; headW?: number } = {},
+): StoryPlan {
+  const pins = open.filter(k => sections.some(s => s.key === k))
+  const pinOf = (k: string) => pins.indexOf(k)
+  const isOpen = sections.map(s => (o.solo ? pinOf(s.key) >= 0 && s.rows > 1 : true))
+  const size = (i: number) => (isOpen[i] ? Math.max(1, sections[i]?.rows ?? 1) : 1)
+  let total = sections.reduce((a, _, i) => a + size(i), 0)
+  const prio = (i: number) => { const s = sections[i] as FitSection; const p = pinOf(s.key); return p >= 0 ? 1000 + p : s.keep }
+  const order = sections.map((_, i) => i).sort((a, b) => prio(a) - prio(b) || b - a)
+  const last = pins[pins.length - 1]
+  const cut: Record<string, number> = {}
+  for (const i of order) {
+    if (total <= budget) break
+    const s = sections[i] as FitSection
+    if (!isOpen[i] || s.rows <= 1) continue
+    if (s.key === last) {
+      const shown = s.rows - (total - budget)
+      if (shown >= 3) { cut[s.key] = shown; total = budget; break } // its head, a row of it, and the `… n more` row
+    }
+    total -= s.rows - 1
+    isOpen[i] = false
+  }
+  const room = Math.max(1, W - (o.headW ?? 16) - 2)
+  return {
+    open: sections.filter((_, i) => isOpen[i]).map(s => s.key),
+    folded: sections.filter((_, i) => !isOpen[i]).map(s => s.key),
+    cut,
+    gists: Object.fromEntries(sections.map(s => [s.key, clip(s.gist, room)])),
+    rows: total,
+    fits: total <= budget,
+  }
+}
+
+/**
+ * The options as the gate page lays them out in a wrapping row: greedy, `label + 2` columns each — `+ 3` more when
+ * the Buttons carry hotkeys (the terminal draws them `k: label`) — never fewer rows than ⌈Σ/W⌉.
+ */
+export function optionRows(labels: readonly string[], W: number, hotkeys = false): number {
+  if (!labels.length) return 0
+  const pad = hotkeys ? 5 : 2
+  let rows = 1, used = 0
+  for (const l of labels) {
+    const w = Math.min(W, l.length + pad)
+    if (used > 0 && used + w > W) { rows += 1; used = 0 }
+    used += w
+  }
+  return Math.max(rows, Math.ceil(labels.reduce((a, l) => a + l.length + pad, 0) / Math.max(1, W)))
 }
 
 /** Splits a card line into spans so the markers carry colour: ✓ ⚠ ? and the severities. */

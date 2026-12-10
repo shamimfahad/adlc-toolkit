@@ -111,6 +111,12 @@ Before writing the gate marker, walk this checklist yourself:
 
 Each item is reported in the gate prompt with a tick or a flag.
 
+### 4a. Write the story
+
+Run `/debrief` steps 1–4 for this REQ with `--gate spec` (`$TOOLKIT_PATH/core/skills/debrief.md`): the story of what you are about to build, told to your lead, from `requirement.md` and the step-4 checklist only — no git. No ask is put: the story's ask (who it is for, what they want to answer) comes once, at ship (`/wrapup` 7c), so this story uses the trail's defaults and records nothing (debrief step 2). Do not run debrief's step 5 — the card below carries the story's first sentence, and the cockpit draws the rest above the options.
+
+Skipped when this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`: there the orchestrator writes the story only if the gate pauses for a person (`debrief.md` → *Under /autopilot and /sprint*).
+
 ### 5. Write the gate marker
 
 Create `.adlc/<REQ_PATH>/.awaiting-approval` per GATE-PROTOCOL → *The marker*, with content:
@@ -128,14 +134,16 @@ Options:
 Recommended: <label>
 Files:
   - .adlc/<REQ_PATH>/requirement.md
+  - .adlc/<REQ_PATH>/debrief.md   (the story, step 4a)
 ```
 
 ### 6. Emit the gate card
 
 Emit the gate per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. A spec gate is one of the leanest — often just verdict + `CHECKS` + `MY READ` + decision, since there's nothing structural to show. Map:
 
-- **Header** — `Gate 1 of 5 · Spec · REQ-NNN-<slug>`.
+- **Header** — `GATE 1/5 · Spec · REQ-NNN-<slug>`.
 - **Verdict** — "clean — nothing flagged, recommend approve", or "ready — `<k>` item(s) need your call".
+- **IN ONE BREATH** — the story's first sentence (step 4a), one line, right after the verdict (GATE-PROTOCOL → *The story is part of every card*).
 - **NEEDS YOU** (only if any) — open questions that bear on scope, or a vault lesson that should change an acceptance criterion. Omit when there are none.
 - **CHECKS** — the step-4 inline validation, one compact line: criteria testable · goal specific · assumptions explicit · no design · non-goals present. Note any vault references found (`[[…]]`) here or under READY.
 - **MY READ** — your recommendation + one-line why.
@@ -146,6 +154,7 @@ Example shape:
 ```
 GATE 1/5 · Spec · REQ-NNN-<slug>
    clean — nothing flagged, recommend approve
+IN ONE BREATH  Payment calls will retry on a blip, not fail checkout.
 
 CHECKS   ✓ criteria testable · ✓ goal specific · ✓ assumptions explicit · ✓ no design · ✓ non-goals present
 
@@ -172,7 +181,7 @@ If the user replies with `revise: ...`:
 
 1. Apply the requested revisions to `requirement.md`.
 2. Re-run inline validation.
-3. Rewrite the marker, re-emit the gate card, and end the turn.
+3. Rewrite the story (step 4a — no ask is put: the marker is on disk), then rewrite the marker, re-emit the gate card, and end the turn.
 
 If the user replies `abort`:
 
@@ -190,6 +199,7 @@ If the user replies `abort`:
 ## Output artifacts
 
 - `.adlc/<REQ_PATH>/requirement.md`
+- `.adlc/<REQ_PATH>/debrief.md` (the story for this gate; rewritten at every later gate)
 - `.adlc/<REQ_PATH>/pipeline-state.json`
 - `.adlc/<REQ_PATH>/.awaiting-approval` (until gate cleared)
 - New entry in `.adlc/hot.md` (on gate clearance or abort)

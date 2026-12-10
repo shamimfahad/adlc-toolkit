@@ -91,7 +91,7 @@ It creates `.adlc/`, scans existing docs (README, ARCHITECTURE, CONTRIBUTING, li
 /spec      → approve → /architect → approve → /implement → approve → /review → approve → /wrapup → approve
 ```
 
-Or run the whole thing with `/proceed`. Each gate pauses for your approval. For bugs, use `/bugfix`; for a small change, `/task` runs a slim two-gate pipeline that still records a REQ (and escalates to `/proceed` if it turns out large). To retell the work — to your lead, or to whoever takes it over — run `/debrief` at any phase: it writes `debrief.md`, the story in eight short sections with a pointer on every claim. `/wrapup` runs it for you before the last gate.
+Or run the whole thing with `/proceed`. Each gate pauses for your approval. For bugs, use `/bugfix`; for a small change, `/task` runs a slim two-gate pipeline that still records a REQ (and escalates to `/proceed` if it turns out large). Every gate opens with the story so far (`debrief.md`, written by the phase skill as a report to your senior — what changed, how, what was checked, with a pointer on every claim and a table or a small diagram where the change has a shape); the cockpit draws it above the options so you read before you decide. The gates before ship tell it to your lead; at ship it asks once who it is for and what you want to be able to answer. Run `/debrief` yourself at any time to rewrite it.
 
 ## Changing settings
 

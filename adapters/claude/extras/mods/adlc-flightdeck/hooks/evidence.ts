@@ -2,8 +2,12 @@
 // task files, findings, acceptance criteria), git's plain-text answers (porcelain, numstat),
 // and the derivations the pages draw — plan vs actual, task tiers as rails, path pointers as
 // links, the ship gate's consequences. No `$`, no state; everything here is unit-tested.
-import { ID_SRC, type AskDecision } from './model'
+import { ID_SRC, parseTable, type AskDecision, type Table } from './model'
 import { sectionOf } from './vault'
+
+// parseTable lives in model.ts (the debrief parser needs it, and model.ts cannot import this module); re-exported here.
+export { parseTable }
+export type { Table }
 
 // ---------- paths ----------
 
@@ -37,22 +41,7 @@ export const EDITOR_PRESETS: { value: string; label: string }[] = [
   { value: 'file:///{path}', label: 'file://' },
 ]
 
-// ---------- markdown tables ----------
-
-export type Table = { header: string[]; rows: string[][] }
-
-const cell = (s: string) => s.trim().replace(/^`(.*)`$/, '$1').trim()
-
-/** The first pipe table in `md`: header cells lower-cased, every row's cells unquoted. */
-export function parseTable(md: string | null): Table | null {
-  if (!md) return null
-  const lines = md.split('\n').map(l => l.trim()).filter(l => /^\|.*\|$/.test(l))
-  if (lines.length < 2) return null
-  const split = (l: string) => l.slice(1, -1).split('|').map(cell)
-  const header = split(lines[0] ?? '').map(h => h.toLowerCase())
-  const body = lines.slice(1).filter(l => !/^\|[\s:|-]+\|$/.test(l))
-  return { header, rows: body.map(split) }
-}
+// ---------- markdown tables (parseTable: model.ts) ----------
 
 const col = (t: Table, ...names: string[]) => {
   for (const n of names) { const i = t.header.findIndex(h => h.includes(n)); if (i >= 0) return i }

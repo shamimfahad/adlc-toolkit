@@ -8,12 +8,80 @@ vault already writes and asks git read-only; it never writes `.adlc/`, never run
 and never answers a tool call. A gate reply it sends arrives as your own message.
 
 Everything is drawn in the band directly above the prompt (0.7.0), laid out as the flightdeck mockup
-draws it (0.8.0): GATE first, then the phase's evidence, one titled block each. There is no pane: Claude
+draws it (0.8.0): the GATE line first, then the story of the gate (0.11.0, see *The story at the gate*), then
+the phase's evidence, one titled block each, and the gate's options last. There is no pane: Claude
 Code docks a pane beside the transcript from 110 columns and its placement is the engine's,
 so a pane could never sit above the prompt on a wide terminal. The band always does.
 
 The band exists in the terminal and the desktop app only; no other surface draws it. What other
 mods draw in the band stays: the flightdeck draws first and theirs follows under it.
+
+## Install
+
+Needs the Claude Code CLI or desktop app (built and tested against Claude Code 2.1.319, `claude --version`), and
+the toolkit already installed ([docs/install/claude.md](../../../../../docs/install/claude.md)). Replace
+`<toolkit>` below with the toolkit's absolute path.
+
+**1. Add the mod.** Once per machine, inside Claude Code:
+
+```
+/plugin marketplace add <toolkit>/adapters/claude/extras/mods
+/plugin install adlc-flightdeck@adlc-mods
+```
+
+Restart Claude Code. The marketplace is the local folder, named `adlc-mods`; it holds this one mod.
+
+To try it for one session without installing, start Claude Code with the folder instead:
+
+```
+claude --plugin-dir <toolkit>/adapters/claude/extras/mods/adlc-flightdeck
+```
+
+**2. Wire the hooks in each repo you use it in** (recommended). The mod reads what the vault writes; the trail
+hook is what records each gate round, its agents and your answers into `pipeline-state.json`. Without it the
+mod falls back to what this machine saw itself.
+
+```
+node <toolkit>/scripts/adlc.mjs settings --repo <path-to-repo>
+```
+
+This writes `<repo>/.claude/settings.local.json` only (yours, gitignored); `/init` and `/config migrate` offer it
+too. See [the extras README](../../README.md#setup).
+
+**3. Optional — diagrams.** Put [`mermaid-ascii`](https://github.com/AlexanderGrooff/mermaid-ascii) on your PATH
+(a release binary, or `go build` from its repo) and the story's small Mermaid diagrams draw as boxes. Without it
+they show as source; nothing else changes.
+
+**Update** after pulling a new toolkit version: `/plugin` → `adlc-mods` → update, then restart. If you work on the
+toolkit itself, rebuild first (`node scripts/adlc.mjs build --tool=claude`), since the marketplace points at
+`adapters/`.
+
+**Remove:** `/plugin uninstall adlc-flightdeck@adlc-mods`.
+
+## Use it
+
+You don't have to do anything: run the pipeline as usual (`/proceed`, `/spec`, `/architect`, …) and the band
+above the prompt shows the REQ in flight, its phase and whether a gate waits.
+
+- **At a gate** the band opens at full height on the gate's tab: the GATE line, then the story of what happened
+  and what approving starts (with its tables and diagrams), then the phase's evidence — files, findings, plan vs
+  actual — and the options last. Read top to bottom, then answer:
+  - press an option (click it, or focus the band with a click or ctrl+x tab and press its letter), or
+  - type your reply in the prompt as before. Either way it arrives as your own message.
+- **Sections fold** to `LABEL  gist ›` when the band is short; click a head to unfold it.
+- **Paths are links**: ctrl/cmd+click opens the file in your editor (the template is in *Settings*).
+
+| Command | Does |
+|---|---|
+| `/flight` | open the cockpit on the REQ in flight (or the one waiting at a gate) |
+| `/flight REQ-042 review` | open that REQ on that phase's tab (a name or 1–5) |
+| `/flight debrief` | open the tab the story was written for, at full height |
+| `/flight max` · `/flight close` · `/flight toggle` | full height · back to one row · switch |
+| `/flight history` · `/flight settings` | past REQs · editor links, compaction, narrow width, open on start |
+| `/flight band` | hide or show the whole flightdeck |
+
+The band is drawn in the terminal and the desktop app; in the VS Code chat panel and on the phone it is not,
+and the pipeline's text gate cards still work there as before.
 
 ## The band: three heights
 
@@ -28,11 +96,15 @@ session has no card for (opened in another session): it runs `/proceed <id>`, wh
 The context ring (`◔ 30%`, before `resume` and `⤢`) is described under *The context ring* below.
 `[-]` is the engine's own mark (ctrl+x ctrl+a): it collapses the band.
 
-**open** — the summary: the header, the tabs and the GATE card, with a `⤢ FINDINGS · …` line naming
-what the phase page holds. **max** — the summary and the evidence. The band can never grow past the
-app's cap (half the terminal's rows, prompt included; the desktop app sets its own), so the two differ in
-what they hold, not in a height; nothing is cut, and a tree taller than the band scrolls in the engine's
-window (wheel or keys, with its `n more` row). `⤢` / `⤡` toggles, `×` collapses back to one row; nothing
+**open** — the summary: the header, the tabs, the GATE line, the story's IN ONE BREATH, a `⤢ FINDINGS · …`
+line naming what the phase page holds, and the gate's options. **max** — the story and the evidence too,
+folded to fit the band so the options stay in it (see *Fold to fit*). A gate whose story was written for
+it opens the band at **max**: the first time the vault scan sees that gate round (a new marker), an
+`open` band goes to full height; shrink it to `open` and it stays there for that round. A band collapsed
+to its one row is left alone until you open it, and then it opens at full height too. In fullscreen the band is capped at
+half the terminal's rows, prompt included; otherwise it may take the terminal's height (the desktop app
+sets its own). Only when even the folded page is taller does it scroll in the engine's window (wheel or
+keys, with its `n more` row), and the GATE line says so — after the story has collapsed to one row. `⤢` / `⤡` toggles, `×` collapses back to one row; nothing
 here removes the band (the engine's own `[-]` and `/flight band` do).
 
 ```
@@ -66,24 +138,27 @@ unshipped* puts every unshipped REQ back on the strip.
 `/flight` (or `/flight REQ-079`) opens the flightdeck on that REQ's live phase; `/flight max` at
 full height; `/flight close` collapses it to its row; `/flight toggle` switches; `/flight
 history` / `settings` open those views; `/flight debrief` (or `/flight debrief REQ-079`) opens the
-REQ's story (see *Debrief*).
+REQ's live phase page at full height with the story's first section unfolded (see *The story at the gate*).
 
 ### A phase tab
 
-Every tab opens with **GATE**: `● awaiting — review · round 2` with, under it, the summary (findings that
-need a call, files not viewed, the marker's ask), the options inline (`a: fix all (recommended)  b: …`),
-the consequence of the recommended one, and `[⟳ compact first]` with the context fill. A cleared gate is one
-line (`✓ cleared · approve · round 1 · 10-22 14:05 · viewed 4/7`), a phase in progress says so and lists the
-agents flying for it under **SO FAR**, each numbered `#1`, `#2` … (see *Agent numbers*), and a phase not reached says when it opens and shows nothing else.
-Then the evidence, built from the files the templates already mandate plus git:
+Every tab opens with the **GATE** line: `● awaiting — review · round 2`. A cleared gate says so in one line
+(`✓ cleared · approve · round 1 · 10-22 14:05 · viewed 4/7`), a phase in progress says so and lists the
+agents flying for it under **SO FAR**, each numbered `#1`, `#2` … (see *Agent numbers*), and a phase not
+reached says when it opens and shows nothing else. Then, on the tab of the gate it was written for, the
+story (see *The story at the gate*); then the evidence, built from the files the templates already mandate
+plus git; and at an open gate, last, under a rule: the summary (findings that need a call, files not
+viewed, the marker's ask), the options (`a: fix all (recommended)  b: …` in a row from 110 columns, one per
+row with its consequence below), the consequence of the recommended one, and `[⟳ compact first]` with the
+context fill. The evidence and the story fold before they push the options out of the band: see *Fold to fit*.
 
 | Tab | Evidence |
 |---|---|
 | **spec** | `BEHAVIOUR` today / after · `ACCEPTANCE CRITERIA`, numbered, each by its bold lead |
-| **architect** | `YOU SAID` (your predict answer) beside `CLAUDE FOUND` (the Approach) · `TASKS` as rails, tiers and parallel lanes |
+| **architect** | `YOU SAID` (your predict answer, from the vault trail: `couldn’t guess yet` for *not sure*, `skipped` for a skip) beside `CLAUDE FOUND` (the Approach) from 110 columns, under it below · `TASKS` as rails, tiers and parallel lanes |
 | **implement** | `FILES` — one row per changed file: viewed mark, link, a dot per task that names it, `+a −d` (opens the diff) |
 | **review** | `FINDINGS` grid (id · sev · where · finding · split · pick) · `ACCEPTANCE CRITERIA` met / not · `PLAN VS ACTUAL` |
-| **ship** | `WHAT APPROVING SETS IN MOTION`, numbered · `DIFFSTAT` with a `+`/`-` bar per file (opens the diff) · `DEBRIEF`, two lines: IN ONE BREATH, then who it is for and the reader, with `open ›` |
+| **ship** | `WHAT APPROVING SETS IN MOTION`, numbered · `DIFFSTAT` with a `+`/`-` bar per file (opens the diff) — under the ship story, when the story was written at ship |
 
 `/flight REQ-042 review` (or a phase number) opens a tab directly. Press a diff to read it in the flightdeck
 (`‹ back`) — that marks the file viewed; Ctrl+click a path to open it in your editor at the line.
@@ -91,9 +166,9 @@ Then the evidence, built from the files the templates already mandate plus git:
 ### Answering a gate
 
 The gate is the turn: the skill writes the marker, emits the card and ends its turn, and your
-next message is the answer. Type it in the prompt as always, or pick it on the action bar under
-the open gate's GATE line: one row per option with its consequence, the one `MY READ` recommends
-first, marked `▸`. Once the band has focus (a click, or ctrl+x tab) the letters `a b d e f g i j`
+next message is the answer. Type it in the prompt as always, or pick it at the foot of the open
+gate's page, after the story and the evidence: the options with their consequence, the one `MY READ`
+recommends marked `(recommended)`. Once the band has focus (a click, or ctrl+x tab) the letters `a b d e f g i j`
 press them in order. There are no digit keys: the engine presses a band Button keyed with a digit
 typed into an empty prompt, so a digit there would answer a gate by accident.
 
@@ -179,39 +254,58 @@ together. If the list cannot be read, no numbers show.
 STATUS: needs verification — the engine's types state no order for its agent list; whether it matches
 the list under the prompt is checked live, not by the tests.
 
-### Debrief
+### The story at the gate
 
-`/debrief` (toolkit 1.14.0) writes `debrief.md` into the REQ's working set: the story of the
-work in eight sections — IN ONE BREATH, WHY, WHAT CHANGED, HOW, WHAT WAS CHECKED, WHAT TO WATCH,
-SAY IT TO YOUR LEAD, QUESTIONS YOU MAY GET — with a pointer on every claim. `/wrapup` runs it
-before the last gate. The view reads that file; it never writes it.
+Each phase skill (toolkit 1.15.0) rewrites `debrief.md` in the REQ's working set right before its
+gate, and again on every `revise`: the story of the work so far in eight sections — IN ONE BREATH,
+WHY, WHAT CHANGED, HOW, WHAT WAS CHECKED, WHAT TO WATCH, SAY IT TO YOUR LEAD, QUESTIONS YOU MAY GET —
+told as a developer walking their lead through it, a pointer on every claim, and at most one table or
+one small diagram per section. The page reads that file; it never writes it.
 
-- **Opening it.** `debrief ›` at the end of every phase's GATE line (click only), `open ›` on the
-  ship tab's DEBRIEF section, or `/flight debrief`. `‹ back` returns to the page you came from.
+- **Where it shows.** On the tab of the gate it was written for (its first line says
+  `gate: spec|architect|implement|review|ship`), between the GATE line and the evidence. Every other
+  tab shows one faint line, `story written at review — tab 4`, which opens that tab. A file from
+  toolkit 1.14 (no `gate:`) is the ship's. No file on the live gate's page: `no story here yet — each
+  gate writes debrief.md`. The working set is local to whoever ran the pipeline, so a teammate's REQ
+  usually has none. A BUG has none.
 - **The head** says who it is for and the reader: `cold` (full story), `warm` (the delta) or
-  `handover` (files first), with the evidence — for example `viewed 2/7 at review`. The view reads
-  the reader from the file's first line; the toolkit's trail script works it out, not the mod.
-- **WHAT CHANGED** lists the files: `◆` planned (named in the architecture's blast radius, the
-  files the REQ meant to touch), `◇` unplanned in amber, with `+a −d` from git; press it to open
-  the diff. A mermaid block in it is shown as code, except below the *narrow below* setting
-  (84 columns by default), where it is dropped.
-- **YOUR SUMMARY** sits beside SAY IT TO YOUR LEAD (under it below 110 columns): the summary you gave `/wrapup`, which of the
-  changed files it names, and the ones it does not mention, in amber.
-- **Widths.** From 110 band columns, a board: heads in a left column, the files table with
-  `what` and `why`, SAY IT and YOUR SUMMARY side by side. Below 110, a list: one row per section
-  with a one-line gist, one section unfolded in place (WHAT CHANGED at first; press a row to unfold
-  it, `×` to fold it). An unfolded section shows 8 rows at most, then `… N more — widen to 110+
-  cols or open debrief.md`. Inside an unfolded section, from the *narrow below* setting (84 by
-  default) to 109 the story keeps one column: the files table drops `why`, YOUR SUMMARY goes under
-  SAY IT. Below the *narrow below* setting the files show `+a −d` instead of `what`, and the note
-  says `what · why dropped below <setting> cols`.
-- **The gate's options come last.** When the REQ waits at a gate, its options are drawn under the
-  story, with their letters, so you can answer from the view.
-- No file yet: `no debrief here yet — /debrief writes one`. The working set is local to whoever
-  ran the pipeline, so a teammate's REQ usually has none.
+  `handover` (files first), with the evidence — for example `viewed 2/7 at review`. The mod reads the
+  reader from the file's first line; the toolkit's trail script works it out.
+- **Tense.** At spec and architect nothing has changed yet: WHAT CHANGED reads *WHAT WILL CHANGE*
+  and WHAT WAS CHECKED *WHAT WILL BE CHECKED*. The file keeps one label set.
+- **Not repeated.** At implement and review the page's own FILES and PLAN VS ACTUAL grids are the
+  files table, so the story's `◆/◇` rows are not drawn there.
+- **WHAT CHANGED's files**: `◆` planned (named in the architecture's blast radius), `◇` unplanned in
+  amber; from 110 columns `mark · path · what · why`, below `mark · path · +a −d` (press it for the
+  diff) with the note `what · why dropped below 110 cols`.
+- **Tables** draw as a grid, never as Markdown: the header as written, numbers right, paths cut from
+  the left so the file name stays, and the rightmost columns dropped (and named) when the width runs out.
+- **QUESTIONS YOU MAY GET**: from 110 columns each `Q … → answer (pointer)` line is a row of two cells,
+  question · answer, with the trailing pointer an editor link when it reads as `path[:line]`; below 110
+  the lines stay as written. In any story line, a trailing `(path:line)` is a link too; a pointer in the
+  middle of a line is coloured, not pressable.
+- **Diagrams**: a ` ```mermaid ` fence of five nodes or fewer is drawn as boxes by `mermaid-ascii` when
+  it is on PATH (see *Diagrams*); a bigger one, or one not drawn yet, shows as its source, one row per line.
+- **YOUR SUMMARY** (ship) sits beside SAY IT TO YOUR LEAD from 110 columns, under it below: the summary
+  you gave `/wrapup`, which of the changed files it names, and the ones it does not mention, in amber.
+- **Widths.** From 110 band columns the Debrief board: heads in an 18-column gutter, the story beside
+  them. Below 110 the narrow board: one row per section, `HEAD  gist ›`, one unfolded in place (the
+  first at first); press a row to unfold it, `×` to fold it. Section heads are click only.
+- **Open height** shows the GATE line, the story's head and IN ONE BREATH (with no `×`: it is the one
+  section there), `⤢` for the rest, and the options.
 
-Why the list and the 8-row cap below 110: the band cannot scroll a body it draws itself, so a long
-story, or an unfolded section that ran long, would push the options off screen.
+### Fold to fit
+
+At full height the page folds to fit the band, so the options stay in it; if the band is too short even
+with everything folded, the story collapses to one row, then it scrolls and the GATE line says so. Every
+row the page draws is one element (prose is pre-wrapped, grids are one row per row, a fence one row per line), so
+its height is known before the engine draws it. When it is taller than the band, blocks fold to one
+`LABEL  gist ›` row, bottom-up: other evidence first, then the story, IN ONE BREATH and WHY last of the
+story, and the interactive grids (FILES, FINDINGS) last of all. A section you unfold folds the others
+first; if it alone is still too tall it is cut, ending in `… n more rows`. If even every block folded
+does not fit, the `[⟳ compact first]` row goes, then the summary line, then the whole story collapses to
+one `STORY · n sections ›` row (press it to bring the story back; the page then scrolls), and only if even
+that does not fit does the band scroll, with the GATE line saying so (`taller than the band — it scrolls`).
 
 STATUS: needs verification — that the band cannot keep the options pinned under a body that
 scrolls is checked by `claude plugin test` and by Claude Code 2.1.318's live runs, not yet live on
@@ -271,7 +365,8 @@ No header control has a key: the terminal draws a plain Button that has a hotkey
 key there would put its hint in the header. Headers are click, or ctrl+x tab then Tab / Enter. Keys
 live in the page body and are letters only, which fire once the band has focus: `a b d e f g i j` on
 the gate's options by position (they skip `c`, `m`, `h` and `s`, so nothing in one view shares a key),
-`c` sends the composed findings reply, `m` opens a diagram's source. No band Button has a digit: the
+`c` sends the composed findings reply. `m` is reserved (`KEYS.mermaid`) but bound to nothing: no key
+opens a diagram's source. No band Button has a digit: the
 engine presses one from an empty prompt. The keys are `KEYS` and `OPTION_KEYS` in `hooks/register.tsx`.
 
 ### Settings
@@ -291,10 +386,13 @@ available the button does nothing. The in-flightdeck reader is the floor whereve
 
 ## Diagrams
 
-The first ` ```mermaid ` fence of `architecture.md` (or `requirement.md`'s flow) is piped
-through `mermaid-ascii --max-width <band width>` when that binary is on PATH and drawn as Unicode
-boxes; otherwise the source fence is shown. Task DAGs are always rails, never boxes — boxes
-outgrow the band past a handful of nodes.
+The story's ` ```mermaid ` fences of five nodes or fewer are piped through `mermaid-ascii --max-width
+<story column>` when that binary is on PATH and drawn as Unicode boxes. That runs in the vault scan,
+when `debrief.md` changes or the band's width does, never while the band is drawn (a draw only reads);
+the drawing is cached by width and source. Until it is drawn, for a bigger diagram, or when the binary
+is missing or fails, the fence shows as its source, with one faint note: `mermaid-ascii not found — showing
+source`. A missing binary is tried again when `debrief.md` changes. A slow `mermaid-ascii` never holds the
+scan: the drawing runs beside it, one run at a time. Task DAGs are always rails, never boxes — boxes outgrow the band past a handful of nodes.
 
 ## The trail
 
@@ -322,7 +420,7 @@ adlc-flightdeck/
   .claude-plugin/plugin.json
   hooks/hooks.json
   hooks/register.tsx   the hooks: events, band, cards, /flight, the cockpit and its pages
-  hooks/model.ts       pure helpers: phase rail, gate-card parser, debrief parser, timeline, numbers
+  hooks/model.ts       pure helpers: phase rail, gate-card parser, story parser and fold-to-fit, tables, timeline, numbers
   hooks/vault.ts       pure readers: hot.md, records, notes[], artifacts per phase, history filters
   hooks/evidence.ts    pure readers: blast radius, task files, findings, acceptance, git's text, plan vs actual, pointers, consequences
   types/index.d.ts     the $.state contract

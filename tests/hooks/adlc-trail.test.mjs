@@ -335,3 +335,106 @@ test('Stop: a DEBRIEF · turn at an open marker opens no gate round (AC7)', (t) 
   assert.equal(g[1].decision, undefined);
   assert.equal(g[1].card.verdict, 'ready to ship');
 });
+
+// ---------- stats: predict answered · unsure · skipped (1.15), in the folder and in the record ----------
+
+test('trail stats (folder): predict "unsure" is counted apart from skip and from a guess', (t) => {
+  const v = vault({ 2: { gates: [{ at: hoursAgo(3), decision: 'predict', note: 'unsure', via: 'typed', by: ME }, { at: hoursAgo(2), decision: 'approve', via: 'pane', by: ME }] } });
+  t.after(v.done);
+  const s = JSON.parse(run(v, 'stats', '--json'));
+  assert.deepEqual(s.predict, { gates: 1, asked: 1, answered: 0, unsure: 1, skipped: 0 });
+  assert.equal(s.perItem[0].predict, 'unsure');
+  assert.equal(s.via.answers, 1); // the ask is not a gate round
+  assert.match(run(v, 'stats'), /^predict {5}1 of 1 architect gates asked · 0 answered · 1 unsure · 0 skipped$/m);
+});
+
+test('trail stats (folder): predict skip → skipped; a typed guess → answered', (t) => {
+  const v = vault({ 2: { gates: [{ at: hoursAgo(3), decision: 'predict', note: 'skip', via: 'typed', by: ME }] } });
+  t.after(v.done);
+  assert.equal(JSON.parse(run(v, 'stats', '--json')).perItem[0].predict, 'skipped');
+  const w = vault({ 2: { gates: [{ at: hoursAgo(3), decision: 'predict', note: 'retry.ts and the gateway, as a policy object', via: 'typed', by: ME }] } });
+  t.after(w.done);
+  assert.equal(JSON.parse(run(w, 'stats', '--json')).perItem[0].predict, 'answered');
+});
+
+/** A vault holding only committed records (the working sets deleted at merged): name → trail lines. */
+function records(map) {
+  const root = mkdtempSync(join(tmpdir(), 'adlc-trail-rec-'));
+  const shelf = join(root, '.adlc', 'specs');
+  mkdirSync(shelf, { recursive: true });
+  for (const [name, trail] of Object.entries(map)) writeFileSync(join(shelf, `${name}.md`), `# ${name}\n\n## Goal\n\nShipped.\n\n## Trail\n\n${trail}\n\n## Later\n\n_Append-only._\n`);
+  return { root, vault: join(root, '.adlc'), done: () => rmSync(root, { recursive: true, force: true }) };
+}
+const statsOf = (v) => {
+  const r = spawnSync(process.execPath, [SCRIPT, 'stats', '--json', '--vault', v.vault], { encoding: 'utf8', cwd: v.root });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+};
+const item = (s, id) => s.perItem.find((it) => it.id === id);
+
+test('trail stats (record): the 1.15 asks clause — "skip" skipped, "unsure" unsure, a guess answered; asks are never rounds', (t) => {
+  const v = records({
+    'REQ-901-skips': [
+      '- 1 spec · 1 round (approve · via pane)',
+      '- 2 architect · 1 round (approve · via pane) · asks: predict "skip" · 2 agents',
+      '- 5 ship · 1 round (approve · typed) · asks: summary "skip" · debrief "skip"',
+    ].join('\n'),
+    'REQ-902-unsure': [
+      '- 2 architect · 1 round (approve · typed) · asks: predict "unsure" · 2 agents',
+      '- 5 ship · 1 round (approve · via pane) · asks: summary "I made retries back off; checked the tests" · debrief "lead · why a dialog"',
+    ].join('\n'),
+    'REQ-903-guess': '- 2 architect · 2 rounds (revise · typed → approve · via pane) · asks: predict "retry.ts and the gateway" · 3 agents',
+  });
+  t.after(v.done);
+  const s = statsOf(v);
+  assert.deepEqual(s.predict, { gates: 3, asked: 3, answered: 1, unsure: 1, skipped: 1 });
+  assert.deepEqual(s.summary, { gates: 3, asked: 2, answered: 1, skipped: 1 });
+  assert.deepEqual(s.debrief, { items: 3, asked: 2, skipped: 1 });
+  assert.equal(item(s, 'REQ-901').predict, 'skipped');
+  assert.equal(item(s, 'REQ-902').predict, 'unsure');
+  assert.equal(item(s, 'REQ-903').predict, 'answered');
+  assert.equal(item(s, 'REQ-902').debrief, 'answered');
+  // Rounds: 3 + 2 + 2 gate answers; no ask was counted as one.
+  assert.equal(s.via.answers, 7);
+  assert.deepEqual(item(s, 'REQ-903').via, { pane: 1, typed: 1 });
+  const r = spawnSync(process.execPath, [SCRIPT, 'stats', '--vault', v.vault], { encoding: 'utf8', cwd: v.root });
+  assert.match(r.stdout, /^predict {5}3 of 3 architect gates asked · 1 answered · 1 unsure · 1 skipped$/m);
+  assert.match(r.stdout, /^summary {5}2 of 3 ship gates asked · 1 answered · 1 skipped$/m);
+});
+
+test('trail stats (record): pre-1.15 shapes — an ask inside the parentheses is no round, and "skip" there is skipped (S12)', (t) => {
+  const v = records({
+    // REQ-002's shape: the ask written as a round.
+    'REQ-904-old-inside': '- 2 architect · 2 rounds (predict "skip" · approve · via pane)',
+    // REQ-001's shape: the ask before the round count.
+    'REQ-905-old-before': '- 2 architect · predict "explore" · 1 round (approve · via pane) · 2 agents',
+  });
+  t.after(v.done);
+  const s = statsOf(v);
+  assert.equal(item(s, 'REQ-904').predict, 'skipped'); // before 1.15 any quoted predict counted as answered
+  assert.equal(item(s, 'REQ-905').predict, 'answered');
+  assert.deepEqual(item(s, 'REQ-904').via, { pane: 1, typed: 0 }); // the approve only, not `predict "skip"`
+  assert.deepEqual(item(s, 'REQ-905').via, { pane: 1, typed: 0 }); // the round is read past the ask
+});
+
+test('trail stats (record): a hand-edited note holding a `"` is read to the end of its clause', (t) => {
+  const v = records({
+    'REQ-906-quote': '- 2 architect · 1 round (approve · via pane) · asks: predict "unsure" of the "retry" path" · 2 agents\n- 5 ship · 1 round (approve · typed) · asks: summary "skip" · debrief "lead · why a "policy" object"',
+  });
+  t.after(v.done);
+  const s = statsOf(v);
+  assert.equal(item(s, 'REQ-906').predict, 'answered'); // the whole note, not just `unsure`
+  assert.equal(item(s, 'REQ-906').summary, 'skipped');
+  assert.equal(item(s, 'REQ-906').debrief, 'answered');
+  assert.equal(s.via.answers, 2);
+});
+
+test('Stop: a gate card with the story line after its verdict opens a round; the verdict is still the line under the header (1.15)', (t) => {
+  const v = vault({ 5: { gates: [] } }, { '.awaiting-approval': 'Ask: ship it?\nOptions:\n  - approve — run the merge checklist\n' });
+  t.after(v.done);
+  stop(v, 'GATE 5/5 · Wrap up · REQ-900-fixture\n   PR + vault ready — run the checklist\nIN ONE BREATH  Payment calls now retry with backoff, not fail checkout.\n\nMY READ  approve\nDecision →  approve (recommended — run the merge checklist)');
+  const g = v.state().phases[5].gates;
+  assert.equal(g.length, 1);
+  assert.equal(g[0].card.verdict, 'PR + vault ready — run the checklist');
+  assert.deepEqual(g[0].ask.options, ['approve']);
+});

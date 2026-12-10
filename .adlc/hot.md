@@ -17,6 +17,10 @@ Grep-friendly format: `## [YYYY-MM-DD] kind | description` with optional metadat
 
 <!-- Newest entries below this line, newest first. Each entry is a level-2 heading. -->
 
+## [2026-11-09] config-templates | updated: architecture-template.md, record-template.md
+
+## [2026-11-09] config-migrate | config.yml, .gitattributes, .gitignore, local.yml already current; index.md regenerated (1477 → 1893 B); rules generated from the two template example sections
+
 ## [2026-11-06] init-import | docs/adr-tiered-vault-loading.md → architecture/adr-001-tiered-vault-loading.md
 ## [2026-11-06] init-import | README.md → context/project-overview.md
 ## [2026-11-06] init | Vault initialized

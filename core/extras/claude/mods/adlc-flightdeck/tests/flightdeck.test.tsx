@@ -3,8 +3,8 @@ import { describe, expect, mock, test, type TestBody } from 'claude-code/testing
 
 import type { FlightDeck, FlightGateAsk, FlightGit, FlightItem, FlightLane, FlightTrail } from '../types'
 import {
-  COMPACT_TIMEOUT_MS, autoCompactApplies, buildReq, describeTool, eta, idOf, isApproveLike, markSpans, parseDebrief, parseDispatch, parseGateCard, ringGlyph, runs, splitFolder, taskGlyphs,
-  timeline,
+  COMPACT_TIMEOUT_MS, autoCompactApplies, buildReq, describeTool, displayLabel, eta, fitCell, fitStory, gateNumber, idOf, isApproveLike, markSpans, nodeCount, optionRows, parseDebrief, parseQa,
+  parseDispatch, parseGateCard, parseTable, ringGlyph, rowCount, runs, shortLabel, splitFolder, storyGist, storyLines, tablePlan, taskGlyphs, timeline,
 } from '../hooks/model'
 import {
   filterItems, firstLine, hotFor, hotTail, notesFor, optionsFromDecision, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseOf,
@@ -154,7 +154,7 @@ describe('model', () => {
   test('debrief: a full file parses into head, eight sections and the file rows', () => {
     const d = parseDebrief(DEBRIEF)
     expect(d.head).toEqual({
-      req: 'REQ-002', slug: 'debrief', forWho: 'lead', reader: 'cold',
+      req: 'REQ-002', slug: 'debrief', gate: null, forWho: 'lead', reader: 'cold',
       why: 'viewed 2/7 at review · 3 days since the last gate', written: '2026-11-08T10:02Z', sha: '9fa7fc2',
     })
     expect(d.sections.map(s => s.label)).toEqual([
@@ -185,7 +185,7 @@ describe('model', () => {
     const headless = parseDebrief('some prose first\n## WHY\ntoday → after')
     expect(headless.head).toBe(null)
     expect(headless.before).toEqual(['some prose first'])
-    expect(headless.sections).toEqual([{ label: 'WHY', lines: ['today → after'] }])
+    expect(headless.sections).toEqual([{ label: 'WHY', lines: ['today → after'], blocks: [{ kind: 'text', lines: ['today → after'] }] }])
 
     const crlf = parseDebrief(DEBRIEF.replace(/\n/g, '\r\n'))
     expect(crlf).toEqual(parseDebrief(DEBRIEF))
@@ -194,8 +194,8 @@ describe('model', () => {
 
   test('debrief: an unknown label stays a line of the section before; a head with no why keeps the written tail', () => {
     const d = parseDebrief('**DEBRIEF · REQ-sf-033 · for: a handover · reader: handover · written 2026-11-08T10:02Z at abc1234**\n**HOW**\nT1 → T2\nEXTRA NOTES\nkept\nhow\nWHAT CHANGED\n◇ docs/x.md:3 — moved\nnot a file row')
-    expect(d.head).toEqual({ req: 'REQ-sf-033', slug: '', forWho: 'a handover', reader: 'handover', why: '', written: '2026-11-08T10:02Z', sha: 'abc1234' })
-    expect(d.sections).toEqual([
+    expect(d.head).toEqual({ req: 'REQ-sf-033', slug: '', gate: null, forWho: 'a handover', reader: 'handover', why: '', written: '2026-11-08T10:02Z', sha: 'abc1234' })
+    expect(d.sections.map(x => ({ label: x.label, lines: x.lines }))).toEqual([
       { label: 'HOW', lines: ['T1 → T2', 'EXTRA NOTES', 'kept', 'how'] },
       { label: 'WHAT CHANGED', lines: ['not a file row'] },
     ])
@@ -1322,7 +1322,7 @@ describe('0.7.0', () => {
     expect((await wide.find({ key: 'tab-3' }))?.text).toMatch(/3 implement ●/)
     expect(await wide.find({ type: 'Text', text: /waiting 0:05/ })).toBeDefined() // implement's status line
     expect(await wide.find({ key: 'home' })).toBeUndefined() // ‹ back exists only in narrow
-    expect((await wide.findAll({ type: 'Text', text: /‹|›/ })).map(t => t.text)).toEqual(['debrief ›']) // 0.10.0: the GATE line's link; no ‹ back
+    expect((await wide.findAll({ type: 'Text', text: /‹|›/ })).map(t => t.text)).toEqual([]) // 0.11.0: no `debrief ›` link on the GATE line; no ‹ back
     await wide.unmount()
     const mid = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(100, 400) })
     expect(await mid.find({ key: 'tab-3' })).toBeDefined()
@@ -1448,7 +1448,7 @@ describe('0.8.1', () => {
     { name: 'narrow while layout says wide', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: false } } },
     { name: 'no git facts yet for the REQ shown', cols: 120, extra: { git: {} } },
     { name: 'a diff open', cols: 120, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'diff', path: 'src/pay/Startup.cs' }, home: false } } },
-    { name: 'the debrief open, narrow', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'debrief' }, home: false } } },
+    { name: 'a view 0.10.0 stored on its debrief sub-view, narrow (falls through to the phase page)', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'debrief' }, home: false } } },
   ]
   for (const v of pure) test(`a render only reads, no write and no git: ${v.name}`, async ($, on) => {
     {
@@ -1675,7 +1675,7 @@ describe('context ring', () => {
   })
 })
 
-// ---------- 0.10.0: the debrief — the ship tab's DEBRIEF and the debrief view ----------
+// ---------- 0.11.0: the story at the gate — debrief.md is the gate page's body, folded to fit, options last ----------
 
 const SHIP_MARKER = [
   'Phase: ship', 'REQ: REQ-042-payment-retries', 'Gate: 5/5', 'Awaiting: ship it.', 'Ask: Ship REQ-042?', 'Options:',
@@ -1719,80 +1719,305 @@ const files = (on: On, map: Record<string, string>) => {
     return t === undefined ? next(e) : ({ value: t } as never)
   })
 }
-const debriefViewState = { req: 'REQ-042', tab: 5, sub: { kind: 'debrief' }, home: false }
-/** The ship gate with a debrief on disk, drawn at one width: the one helper whose width spans all three regimes (L-REQ-001-4). */
-const debriefAt = async ($: Parameters<TestBody>[0], on: On, cols: 120 | 100 | 80, { md = DEBRIEF as string | null, ...extra }: Partial<Record<Key, unknown>> & { md?: string | null } = {}) => {
-  atGate(on, { deck: shipDeck, git: shipGit, trail: shipTrail(), gate: { 'REQ-042': parseMarker(SHIP_MARKER) }, view: debriefViewState, ...extra })
+const shipView = { req: 'REQ-042', tab: 5, sub: { kind: 'page' }, home: false }
+/** The ship gate with a story on disk, drawn at one width and height: the one helper whose width spans all three regimes (L-REQ-001-4). */
+const debriefAt = async (
+  $: Parameters<TestBody>[0], on: On, cols: number,
+  { md = DEBRIEF as string | null, rows = 400, ...extra }: Partial<Record<Key, unknown>> & { md?: string | null; rows?: number } = {},
+) => {
+  atGate(on, { deck: shipDeck, git: shipGit, trail: shipTrail(), gate: { 'REQ-042': parseMarker(SHIP_MARKER) }, view: shipView, ...extra })
   files(on, md === null ? {} : { [`${FOLDER}/debrief.md`]: md })
-  return $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(cols, 400) })
+  return $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(cols, rows) })
 }
 type Mounted = Awaited<ReturnType<typeof debriefAt>>
-/** The view never uses the mod's accent: the only autoAccept Texts are level 1's (✈ and the selected chip). */
-const accentOutsideLevel1 = async (ui: Mounted) =>
-  (await ui.findAll({ type: 'Text' })).filter(t => t.props.color === 'autoAccept').map(t => t.text).filter(t => !/^(✈|REQ-042|042| ship)$/.test(t))
+/** The story never uses the mod's accent: the only autoAccept Texts are level 1's (✈, the chip), the selected tab and the recommended option. */
+const accentOutsideChrome = async (ui: Mounted) =>
+  (await ui.findAll({ type: 'Text' })).filter(t => t.props.color === 'autoAccept').map(t => t.text)
+    .filter(t => !/^(✈|REQ-042|042| ship|\d \w+)$/.test(t) && !/\(recommended\)/.test(t))
+/** A story written at `gate` (the fixture with `gate:` in its head). */
+const storyAt = (gate: string, md = DEBRIEF) => md.replace(' · for: lead', ` · gate: ${gate} · for: lead`)
+/** A deck at phase `n`, waiting at its gate. */
+const deckAt = (n: number): FlightDeck => ({ vault: 'D:/repo/.adlc', scannedAt: 0, reqs: [buildReq('REQ-042-payment-retries', { currentPhase: n, gateState: 'awaiting' }, true, 0, 0)] })
 
-describe('0.10.0 debrief', () => {
+type Node = { type?: string; key?: string; props?: Record<string, unknown>; children?: unknown[] }
+const kidsOf = (x: Node) => ((x.children ?? (x.props?.children as unknown[] | undefined) ?? []) as unknown[]).flat()
+/** The drawn tree's height, counted as a terminal lays it out: a column sums, a row takes its tallest, a Code its lines. */
+const treeRows = (n: unknown): number => {
+  if (!n || typeof n !== 'object') return 0
+  const x = n as Node
+  const p = x.props ?? {}
+  if (p.display === 'none' || p.position === 'absolute') return 0
+  const m = Number(p.marginTop ?? 0) + Number(p.marginBottom ?? 0)
+  if (x.type === 'Text' || x.type === 'Button' || x.type === 'Link') return 1 + m
+  if (x.type === 'Code') return String(p.source ?? '').split('\n').length + m
+  if (x.type === 'Markdown') return 999
+  const rows = kidsOf(x).map(treeRows)
+  return m + (p.flexDirection === 'row' ? Math.max(0, ...rows) : rows.reduce((a, b) => a + b, 0))
+}
+/** What the tree draws, top to bottom: each Text's and Button's own words, and every key. */
+const textOf = (n: unknown): string => {
+  if (typeof n === 'string' || typeof n === 'number') return String(n)
+  if (!n || typeof n !== 'object') return ''
+  const x = n as Node
+  return [typeof x.props?.label === 'string' ? x.props.label : '', ...kidsOf(x).map(textOf)].join('')
+}
+const order = (n: unknown, out: string[] = []): string[] => {
+  if (!n || typeof n !== 'object') return out
+  const x = n as Node
+  if (x.props?.key) out.push(`#${String(x.props.key)}`)
+  if (x.type === 'Text' || x.type === 'Button' || x.type === 'Link') { out.push(textOf(x)); return out }
+  for (const c of kidsOf(x)) order(c, out)
+  return out
+}
+const at = (seq: string[], re: RegExp) => seq.findIndex(s => re.test(s))
+
+describe('0.11.0 story: model', () => {
+  test('head: `gate:` optional before `for:` — with it, without it (0.10.0), CRLF', () => {
+    const withGate = parseDebrief(storyAt('architect'))
+    expect(withGate.head?.gate).toBe('architect')
+    expect(withGate.head?.forWho).toBe('lead')
+    expect(withGate.head?.reader).toBe('cold')
+    expect(withGate.head?.sha).toBe('9fa7fc2')
+    expect(parseDebrief(DEBRIEF).head?.gate).toBe(null)
+    expect(parseDebrief(storyAt('ship').replace(/\n/g, '\r\n'))).toEqual(parseDebrief(storyAt('ship')))
+    expect(parseDebrief(DEBRIEF.replace(' · for: lead', ' · gate: deploy · for: lead')).head).toBe(null) // not one of the five
+    expect(gateNumber('spec')).toBe(1)
+    expect(gateNumber('ship')).toBe(5)
+    expect(gateNumber('deploy')).toBe(null)
+  })
+
+  test('blocks: prose, a pipe table (header case kept), a fence, the file rows — in source order', () => {
+    const d = parseDebrief([
+      'WHAT CHANGED', 'I changed the gate page.', '', '| T | What | files |', '|---|---|---|', '| T1 | the parser | hooks/model.ts |', '| T2 | a \\| pipe | x.ts |',
+      '', '| A | B |', '|---|---|', '| 1 | 2 |', '```mermaid', 'flowchart LR', '  A --> B', '', '| not | a table |', '```',
+      '◆ hooks/model.ts:12 — blocks — D9', '◇ README.md — docs — the list grew (unplanned)', 'And one more line.',
+    ].join('\n'))
+    const blocks = d.sections[0]?.blocks ?? []
+    expect(blocks.map(b => b.kind)).toEqual(['text', 'table', 'table', 'fence', 'files', 'text'])
+    expect(blocks[1]).toEqual({ kind: 'table', header: ['T', 'What', 'files'], rows: [['T1', 'the parser', 'hooks/model.ts'], ['T2', 'a | pipe', 'x.ts']] })
+    expect(blocks[2]).toEqual({ kind: 'table', header: ['A', 'B'], rows: [['1', '2']] }) // a blank line apart: two tables, never one
+    expect(blocks[3]).toEqual({ kind: 'fence', lang: 'mermaid', src: 'flowchart LR\n  A --> B\n\n| not | a table |' }) // a pipe line inside a fence is code
+    expect(blocks[4]?.kind === 'files' ? blocks[4].rows.map(f => [f.planned, f.path, f.line]) : null).toEqual([[true, 'hooks/model.ts', 12], [false, 'README.md', undefined]])
+    expect(d.files.length).toBe(2)
+    // ◆ outside WHAT CHANGED is prose; one pipe line is not a table.
+    expect(parseDebrief('WHY\n◆ a — b — c\n| lonely |').sections[0]?.blocks).toEqual([{ kind: 'text', lines: ['◆ a — b — c', '| lonely |'] }])
+    // The 0.10.0 fixture: the fence and the files of WHAT CHANGED.
+    expect(parseDebrief(DEBRIEF).sections[2]?.blocks.map(b => b.kind)).toEqual(['fence', 'files'])
+    // The lower-casing parseTable the evidence pages use is unchanged.
+    expect(parseTable('| Path | Why |\n|---|---|\n| a.ts | x |')?.header).toEqual(['path', 'why'])
+  })
+
+  test('tense by gate: spec and architect draw WHAT WILL CHANGE and WHAT WILL BE CHECKED; implement on, the labels as written', () => {
+    for (const g of ['spec', 'architect', 1, 2] as const) {
+      expect(displayLabel('WHAT CHANGED', g)).toBe('WHAT WILL CHANGE')
+      expect(displayLabel('WHAT WAS CHECKED', g)).toBe('WHAT WILL BE CHECKED')
+      expect(shortLabel('WHAT WAS CHECKED', g)).toBe('TO CHECK')
+      expect(displayLabel('HOW', g)).toBe('HOW')
+    }
+    for (const g of ['implement', 'review', 'ship', 5, null] as const) {
+      expect(displayLabel('WHAT CHANGED', g)).toBe('WHAT CHANGED')
+      expect(shortLabel('WHAT WAS CHECKED', g)).toBe('CHECKED')
+    }
+    expect(shortLabel('SAY IT TO YOUR LEAD', 'spec')).toBe('SAY IT')
+  })
+
+  test('nodeCount: flowchart ids (shapes, edge labels, &), sequence participants; an unknown kind counts high', () => {
+    expect(nodeCount('flowchart LR\n  A --> B')).toBe(2)
+    expect(nodeCount('graph TD\n  A[gate reply] -->|typed| B{compact?}\n  B -- yes --> C((Claude))\n  B & C --> D[(store)]')).toBe(4)
+    expect(nodeCount('flowchart LR\n  subgraph x\n  A --> B --> C --> D --> E --> F\n  end\n  classDef hot fill:#f00\n  %% a comment\n')).toBe(6)
+    expect(nodeCount('sequenceDiagram\n  participant U\n  U->>C: approve\n  C-->>S: compact\n  S-->>C: done')).toBe(3)
+    expect(nodeCount('pie\n  "a" : 1')).toBeGreaterThan(5)
+    expect(nodeCount('')).toBe(0)
+  })
+
+  test('tablePlan: numbers right, paths clipped from the left, the rightmost columns dropped when even their minimums do not fit', () => {
+    const t = { header: ['file', 'what', 'n', 'why it changed'], rows: [['core/extras/claude/mods/adlc-flightdeck/hooks/register.tsx', 'the page', '88', 'D6 — the story is the gate body'], ['README.md', 'docs', '9', 'D13']] }
+    const wide = tablePlan(t, 100)
+    expect(wide.dropped).toEqual([])
+    expect(wide.cols.map(c => c.right)).toEqual([false, false, true, false])
+    expect(wide.cols[0]?.path).toBe(true)
+    expect(wide.cols.reduce((a, c) => a + c.w, 0) + 2 * 3).toBe(100)
+    expect(fitCell('core/extras/claude/mods/adlc-flightdeck/hooks/register.tsx', { i: 0, w: 14, right: false, path: true })).toBe('…/register.tsx')
+    expect(fitCell('9', { i: 2, w: 3, right: true, path: false })).toBe('  9')
+    expect(tablePlan(t, 30).dropped).toEqual(['why it changed'])
+    const narrow = tablePlan(t, 26)
+    expect(narrow.dropped).toEqual(['n', 'why it changed'])
+    expect(narrow.cols.map(c => c.i)).toEqual([0, 1])
+    expect(tablePlan({ header: ['only'], rows: [['x']] }, 12).cols[0]?.w).toBe(12)
+  })
+
+  test('storyLines: rows by construction — prose wrapped, a table head and rows, a ≤5-node mermaid as its drawing or its source (one note for a missing binary), files skipped where the page has its own grid', () => {
+    const blocks = parseDebrief(['WHAT CHANGED', 'one two three four five six seven', '| a | b |', '|---|---|', '| 1 | 2 |',
+      '```mermaid', 'flowchart LR', '  A --> B', '```', '```mermaid', 'flowchart LR', '  A-->B-->C-->D-->E-->F', '```', '◆ x.ts — y — z'].join('\n')).sections[0]?.blocks ?? []
+    const plain = storyLines(blocks, 12)
+    expect(plain.map(r => r.kind)).toEqual(['text', 'text', 'text', 'text', 'thead', 'trow', 'code', 'code', 'fhead', 'file'])
+    expect(rowCount(plain)).toBe(4 + 2 + 2 + 2 + 2) // the two code blocks count their lines
+    const drawn = storyLines(blocks, 40, { art: src => (src.includes('A --> B') ? ['┌─┐', '└─┘'] : undefined), skipFiles: true })
+    expect(drawn.map(r => r.kind)).toEqual(['text', 'thead', 'trow', 'art', 'art', 'code'])
+    const noted = { done: false }
+    const missing = storyLines([...blocks, ...blocks], 40, { art: () => 'missing', noted, narrow: true, foldAt: 110 })
+    expect(missing.filter(r => r.kind === 'note').map(r => (r as { text: string }).text)).toEqual(['mermaid-ascii not found — showing source', 'what · why dropped below 110 cols', 'what · why dropped below 110 cols'])
+    expect(storyGist(blocks)).toBe('1 file · ◆ 1 planned ◇ 0')
+    expect(storyGist(parseDebrief('HOW\n| T | what |\n|---|---|\n| T1 | x |').sections[0]?.blocks ?? [])).toBe('1 row · T · what')
+  })
+
+  test('fitStory: everything open when it fits; folds the lowest keep first, bottom-up among equals', () => {
+    const secs = [
+      { key: 'IN ONE BREATH', rows: 3, keep: 90, gist: 'the ask' }, { key: 'WHY', rows: 4, keep: 80, gist: 'why' },
+      { key: 'HOW', rows: 5, keep: 50, gist: 'how' }, { key: 'WHAT TO WATCH', rows: 3, keep: 50, gist: 'watch' },
+      { key: 'block:FILES', rows: 6, keep: 95, gist: '3 files' }, { key: 'block:DIFFSTAT', rows: 4, keep: 30, gist: '3 files · +9' },
+    ]
+    expect(fitStory(secs, 25, 120).folded).toEqual([])
+    expect(fitStory(secs, 25, 120).rows).toBe(25)
+    const p = fitStory(secs, 20, 120)
+    expect(p.folded).toEqual(['WHAT TO WATCH', 'block:DIFFSTAT']) // page order; DIFFSTAT folded first: 25 → 22 → 20
+    expect(p.rows).toBe(20)
+    expect(p.fits).toBe(true)
+    expect(fitStory(secs, 16, 120).folded).toEqual(['HOW', 'WHAT TO WATCH', 'block:DIFFSTAT']) // the interactive grid and the head of the story last
+    expect(fitStory(secs, 15, 120).folded).toEqual(['WHY', 'HOW', 'WHAT TO WATCH', 'block:DIFFSTAT'])
+    const floor = fitStory(secs, 3, 120)
+    expect(floor.open).toEqual([])
+    expect(floor.fits).toBe(false) // six rows folded do not fit three: the page scrolls and says so
+  })
+
+  test('fitStory: the reader\'s unfold folds the others first; the newest is cut, never folded, while three rows are left for it', () => {
+    const secs = [
+      { key: 'IN ONE BREATH', rows: 3, keep: 90, gist: 'x' }, { key: 'WHAT CHANGED', rows: 12, keep: 50, gist: 'y' }, { key: 'HOW', rows: 4, keep: 50, gist: 'z' },
+    ]
+    const p = fitStory(secs, 10, 120, ['WHAT CHANGED'])
+    expect(p.folded).toEqual(['IN ONE BREATH', 'HOW'])
+    expect(p.cut).toEqual({ 'WHAT CHANGED': 8 }) // 10 less the two folded rows
+    expect(p.rows).toBe(10)
+    expect(fitStory(secs, 4, 120, ['WHAT CHANGED']).folded).toEqual(['IN ONE BREATH', 'WHAT CHANGED', 'HOW']) // two rows left for it: folded too
+    // Solo (below 110): only the unfolded one opens; an older unfold yields to the newer.
+    const solo = fitStory(secs, 30, 120, ['IN ONE BREATH'], { solo: true })
+    expect(solo.open).toEqual(['IN ONE BREATH'])
+    expect(solo.rows).toBe(3 + 1 + 1)
+    expect(fitStory(secs, 30, 40, [], { solo: true }).open).toEqual([])
+    expect(fitStory([{ key: 'A', rows: 2, keep: 1, gist: 'a very long gist that will not fit' }], 5, 30, [], { headW: 14 }).gists.A).toBe('a very long g…') // 30 − 14 − 2
+  })
+
+  test('optionRows: greedy like the wrapping row, never fewer than ⌈Σ/W⌉', () => {
+    expect(optionRows(['approve (recommended)', 'revise <what>', 'abort'], 116)).toBe(1)
+    expect(optionRows(['a'.repeat(30), 'b'.repeat(30), 'c'.repeat(30)], 50)).toBe(3)
+    expect(optionRows([], 50)).toBe(0)
+  })
+
+  test('optionRows: a Button with a hotkey draws `k: label` — three columns more per option, so a wrapping row can need one more row (REVIEW-2 #7)', () => {
+    const labels = ['a'.repeat(10), 'b'.repeat(10), 'c'.repeat(10)]
+    expect(optionRows(labels, 36)).toBe(1) // 3 × (10 + 2) = 36: one row
+    expect(optionRows(labels, 36, true)).toBe(2) // 3 × (10 + 5) = 45: the third option wraps
+    const gate = ['approve (recommended)', 'revise <what>', 'abort']
+    expect(optionRows(gate, 50)).toBe(1) // 23 + 15 + 7 = 45
+    expect(optionRows(gate, 50, true)).toBe(2) // 26 + 18 = 44, + 10 = 54 > 50: `abort` wraps
+  })
+
+  test('nodeCount: `--o` / `--x` edges are edges, not node ids (REVIEW-2 #8)', () => {
+    expect(nodeCount('graph TD\nA --o B\nC --o D')).toBe(4)
+    expect(nodeCount('graph TD\nA --x B\nB --> C')).toBe(3)
+  })
+
+  test('blocks: two tables with no blank line between them stay two tables — a separator after body rows starts the next (REVIEW-2 #9)', () => {
+    const blocks = parseDebrief('HOW\n| a | b |\n|---|---|\n| 1 | 2 |\n| x | y |\n|---|---|\n| 3 | 4 |').sections[0]?.blocks ?? []
+    expect(blocks).toEqual([
+      { kind: 'table', header: ['a', 'b'], rows: [['1', '2']] },
+      { kind: 'table', header: ['x', 'y'], rows: [['3', '4']] },
+    ])
+  })
+
+  test('parseQa: `Q … → answer (pointer)` into question, answer and the raw pointer; any other line is not one', () => {
+    expect(parseQa('Q why not a dialog? → a dialog ends the turn (core/skills/debrief.md:77)')).toEqual({ q: 'why not a dialog?', a: 'a dialog ends the turn', ptr: 'core/skills/debrief.md:77' })
+    expect(parseQa('Q why not a dialog? → ADR-003')).toEqual({ q: 'why not a dialog?', a: 'ADR-003', ptr: null })
+    expect(parseQa('Quite a line → not a question')).toBeNull()
+  })
+
+  test('phaseLine: predict unsure is its own word; a skip is skipped', () => {
+    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'unsure' }, { decision: 'approve', note: '' }] })).toBe('approve · 1 round · predict unsure')
+    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'skip' }] })).toBe('predict skipped')
+    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'RetryPolicy.cs' }] })).toBe('predict answered')
+  })
+
+  test('a debrief round is not a gate round: not counted on the GATE line, not in the phase line', () => {
+    expect(phaseLine({ n: 5, state: 'done', rounds: [{ decision: 'approve', note: '' }, { decision: 'debrief', note: 'lead · skip' }] })).toBe('approve · 1 round')
+    expect(phaseLine({ n: 5, state: 'gate', rounds: [{ decision: 'debrief', note: 'skip' }] })).toBe('at the gate')
+  })
+})
+
+describe('0.11.0 story: the gate page', () => {
   const regimes: { cols: 120 | 100 | 80; name: string }[] = [
-    { cols: 120, name: '≥110: the Debrief board' }, { cols: 100, name: '84–109: the section list, one column inside' }, { cols: 80, name: '<84: the section list, columns dropped' },
+    { cols: 120, name: '≥110: the Debrief board' }, { cols: 100, name: '84–109: the section list' }, { cols: 80, name: '<84: the section list, columns dropped' },
   ]
-  for (const r of regimes) test(`the debrief view, ${r.name}: the head's reader condition, one ‹ back, the options last with letters`, async ($, on) => {
+  for (const r of regimes) test(`the ship tab, ${r.name}: the story's head and reader, then the evidence, the options last with letters`, async ($, on) => {
     const ui = await debriefAt($, on, r.cols)
-    expect((await ui.find({ type: 'Text', text: /^DEBRIEF · for: lead$/ }))?.props.color).toBe('permission')
+    expect((await ui.find({ type: 'Text', text: /^STORY$/ }))?.props.color).toBe('permission')
     expect((await ui.find({ type: 'Text', text: /^cold$/ }))?.props.color).toBe('warning') // read from the head, never recomputed
     expect(await ui.find({ type: 'Text', text: /reader → full story/ })).toBeDefined()
-    expect((await ui.findAll({ type: 'Button' })).filter(b => b.text === '‹ back').length).toBe(1)
-    expect(await ui.find({ key: 'gate-debrief' })).toBeUndefined() // the view draws the GATE line without its own link
+    expect((await ui.findAll({ type: 'Button' })).filter(b => b.text === '‹ back').length).toBe(r.cols === 80 ? 1 : 0) // narrow's one back control
+    expect(await ui.find({ key: 'gate-debrief' })).toBeUndefined()
+    expect(await ui.find({ key: 'ship-debrief' })).toBeUndefined()
     expect((await ui.find({ key: 'opt-approve' }))?.props.hotkey).toBe('a')
     expect(await ui.find({ type: 'Text', text: /awaiting — ship · round 1/ })).toBeDefined() // summary and debrief are asks, not rounds
-    // Headers click-only; no digit anywhere; only the gate's options take letters.
+    // Headers and section heads click-only; no digit anywhere; only the gate's options take letters.
     const keyed = (await ui.findAll({ type: 'Button' })).filter(b => typeof b.props.hotkey === 'string')
     expect(keyed.every(b => /^opt-/.test(b.key ?? '') && /^[a-z]$/.test(b.props.hotkey as string))).toBe(true)
-    expect(await accentOutsideLevel1(ui)).toEqual([])
+    expect(await accentOutsideChrome(ui)).toEqual([])
     expect((await ui.findAll({ type: 'Text' })).map(t => t.props.color).filter(c => typeof c === 'string' && c.startsWith('#'))).toEqual([]) // theme keys, never hex
+    const seq = order(await ui.drawn())
+    expect(at(seq, /^GATE /)).toBeLessThan(at(seq, /^STORY/))
+    expect(at(seq, /^STORY/)).toBeLessThan(at(seq, /DIFFSTAT/))
+    expect(at(seq, /DIFFSTAT/)).toBeLessThan(at(seq, /^#opt-approve$/))
+    expect(at(seq, /^#opt-abort$/)).toBeGreaterThan(at(seq, /WHAT APPROVING SETS IN MOTION/)) // the options last
     if (r.cols === 120) {
-      expect(await ui.find({ type: 'Text', text: /^ │ $/ })).toBeDefined() // SAY IT │ YOUR SUMMARY
-      expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe('inactive')
-      expect(await ui.find({ type: 'Text', text: /^why$/ })).toBeDefined()
+      expect((await ui.find({ type: 'Text', text: /^ │ $/ }))?.props.color).toBe('inactive') // SAY IT │ YOUR SUMMARY
+      expect(await ui.find({ type: 'Text', text: /^why$/ })).toBeDefined() // the files grid keeps why
       expect(await ui.find({ type: 'Text', text: /^QUESTIONS YOU MAY GET$/ })).toBeDefined()
       expect((await ui.find({ type: 'Text', text: /^SAY IT TO YOUR LEAD$/ }))?.props.color).toBe('subtle')
-      expect((await ui.find({ type: 'Text', text: /^◇ 1 unplanned$/ }))?.props.color).toBe('warning')
-      expect(await ui.find({ type: 'Code' })).toBeDefined() // the one mermaid fence
-      expect((await ui.findAll({ type: 'Button' })).filter(b => /^debrief-sec-/.test(b.key ?? ''))).toEqual([]) // the list is below 110 only
-    }
-    if (r.cols === 100) { // WHAT CHANGED unfolded keeps the one-column look
+      expect((await ui.find({ type: 'Text', text: /^◇$/ }))?.props.color).toBe('warning')
+      expect((await ui.find({ type: 'Code' }))?.props.wrap).toBe('truncate-end') // the mermaid fence, source until scan() draws it
+      expect((await ui.find({ type: 'Code' }))?.props.language).toBe('mermaid')
+      expect((await ui.findAll({ type: 'Button' })).filter(b => /^story-/.test(b.key ?? ''))).toEqual([]) // nothing folded at 400 rows; heads are not buttons
+      expect(await ui.find({ type: 'Text', text: /^not mentioned: model\.ts, README\.md$/ })).toBeDefined()
+    } else {
+      for (const k of ['in-one-breath', 'why', 'what-changed', 'how', 'what-was-checked', 'what-to-watch', 'say-it-to-your-lead', 'questions-you-may-get']) expect(await ui.find({ key: `story-${k}` })).toBeDefined()
+      expect((await ui.find({ key: 'story-in-one-breath' }))?.text).toMatch(/×$/) // the first section unfolded at first
+      expect((await ui.find({ key: 'story-what-changed' }))?.text).toMatch(/^WHAT CHANGED +3 files · ◆ 2 planned ◇ 1 +›$/)
+      expect((await ui.find({ key: 'story-say-it-to-your-lead' }))?.text).toMatch(/^SAY IT +1 line for your lead · yours names 1\/3 +›$/)
       expect(await ui.find({ type: 'Text', text: /^ │ $/ })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: /^why$/ })).toBeUndefined() // the files table drops why
-      expect(await ui.find({ type: 'Text', text: /^what$/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^\+\/-$/ })).toBeUndefined()
-      expect((await ui.find({ type: 'Text', text: /^◇ 1 unplanned$/ }))?.props.color).toBe('warning')
-      expect(await ui.find({ type: 'Code' })).toBeDefined() // the one mermaid fence
-    }
-    if (r.cols !== 120) {
-      for (const k of ['in-one-breath', 'why', 'what-changed', 'how', 'what-was-checked', 'what-to-watch', 'say-it-to-your-lead', 'questions-you-may-get']) expect(await ui.find({ key: `debrief-sec-${k}` })).toBeDefined()
-      expect((await ui.find({ key: 'debrief-sec-what-changed' }))?.text).toMatch(/WHAT CHANGED +3 files · ◆ 2 planned ◇ 1 +×$/) // unfolded at first
-      expect((await ui.find({ key: 'debrief-sec-say-it-to-your-lead' }))?.text).toMatch(/^SAY IT +1 line for your lead · yours names 1\/3 +›$/)
-    }
-    if (r.cols === 80) {
-      expect(await ui.find({ type: 'Text', text: /^\+\/-$/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^what · why dropped below 84 cols$/ })).toBeDefined()
-      expect(await ui.find({ key: 'debrief-diff-readme.md' })).toBeDefined() // +/- from the numstat, pressed opens the diff
-      expect(await ui.find({ type: 'Code' })).toBeUndefined()
+      expect(await ui.find({ type: 'Text', text: /^The pane tells the story of a REQ\.$/ })).toBeDefined()
+      expect((await ui.findAll({ type: 'Button' })).filter(b => /^opt-/.test(b.key ?? '')).map(b => b.text)).toEqual([ // stacked, each with its consequence
+        'approve (recommended)  → run the merge checklist', 'revise <what>  → adjust the PR draft or vault', 'merged  → after you merge; finalize state', 'abort  → halts without merging',
+      ])
     }
     await ui.unmount()
   })
 
-  test('<84: a press unfolds one section and folds the other; pressing it again folds it', async ($, on) => {
-    const ui = await debriefAt($, on, 80, { view: undefined }) // the view left to the real state, so the presses land
-    await $.command.run({ command: 'flight', args: 'debrief' } as never)
+  for (const cols of [100, 80]) test(`<110 (${cols}): WHAT CHANGED unfolded is \`mark · path · +/-\`, what and why dropped with a note; +/- opens the diff`, async ($, on) => {
+    {
+      const ui = await debriefAt($, on, cols, { view: { ...shipView, story: { key: 'REQ-042:ship', open: ['WHAT CHANGED'] } } })
+      expect((await ui.find({ key: 'story-what-changed' }))?.text).toMatch(/×$/)
+      expect((await ui.find({ key: 'story-in-one-breath' }))?.text).toMatch(/›$/)
+      expect(await ui.find({ type: 'Text', text: /^\+\/-$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^what · why dropped below 110 cols$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^why$/ })).toBeUndefined()
+      expect(await ui.find({ key: 'story-diff-readme.md' })).toBeDefined()
+      expect(await ui.find({ type: 'Code' })).toBeDefined() // the fence, drawn at every width now
+      await ui.unmount()
+    }
+  })
+
+  test('<110: a press unfolds one section and folds the other; pressing it again folds it (/flight debrief: max, first section unfolded)', async ($, on) => {
+    const ui = await debriefAt($, on, 80, { view: undefined, layout: undefined }) // left to the real state, so the presses land
+    const run = async (args: string) => ((await $.command.run({ command: 'flight', args } as never)) as { text?: string }).text ?? ''
+    expect(await run('debrief')).toMatch(/story open/)
     await settle(() => false)
-    expect((await ui.find({ key: 'debrief-sec-what-changed' }))?.text).toMatch(/×$/)
-    await ui.press({ key: 'debrief-sec-how' })
-    expect((await ui.find({ key: 'debrief-sec-how' }))?.text).toMatch(/×$/)
-    expect((await ui.find({ key: 'debrief-sec-what-changed' }))?.text).toMatch(/›$/)
-    expect(await ui.find({ type: 'Text', text: /^what · why dropped below 84 cols$/ })).toBeUndefined()
+    expect((await ui.find({ key: 'size' }))?.text).toBe('⤡') // at max
+    expect((await ui.find({ key: 'story-in-one-breath' }))?.text).toMatch(/×$/)
+    await ui.press({ key: 'story-how' })
+    expect((await ui.find({ key: 'story-how' }))?.text).toMatch(/×$/)
+    expect((await ui.find({ key: 'story-in-one-breath' }))?.text).toMatch(/›$/)
     expect(await ui.find({ type: 'Text', text: /^T1,T2 → T3 · 3 agents — ADR-003$/ })).toBeDefined()
-    await ui.press({ key: 'debrief-sec-how' })
-    expect((await ui.find({ key: 'debrief-sec-how' }))?.text).toMatch(/›$/)
+    await ui.press({ key: 'story-how' })
+    expect((await ui.find({ key: 'story-how' }))?.text).toMatch(/›$/)
     expect(await ui.find({ type: 'Text', text: /^T1,T2 → T3 · 3 agents — ADR-003$/ })).toBeUndefined() // the gist row is padded; the unfolded line is not
     await ui.unmount()
   })
@@ -1800,104 +2025,373 @@ describe('0.10.0 debrief', () => {
   test('YOUR SUMMARY: the worked example names 1 of 3 files; model.ts and README.md are not mentioned (ADV-005)', async ($, on) => {
     const rows = planVsActual([], [], shipGit['REQ-042']?.touched ?? [])
     expect(summaryGaps(SUMMARY, rows)).toEqual({ mentioned: [`${MOD}/hooks/register.tsx`], missed: [`${MOD}/hooks/model.ts`, 'README.md'] })
-    const ui = await debriefAt($, on, 100, { view: { ...debriefViewState, sub: { kind: 'debrief', open: 'SAY IT TO YOUR LEAD' } } })
+    const ui = await debriefAt($, on, 100, { view: { ...shipView, story: { key: 'REQ-042:ship', open: ['SAY IT TO YOUR LEAD'] } } })
     expect(await ui.find({ type: 'Text', text: /^YOUR SUMMARY$/ })).toBeDefined() // under SAY IT, not beside it
     expect(await ui.find({ type: 'Text', text: /^names 1 of 3 files$/ })).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: /^ · not mentioned: model\.ts, README\.md$/ }))?.props.color).toBe('warning')
+    expect((await ui.find({ type: 'Text', text: /^not mentioned: model\.ts, README\.md$/ }))?.props.color).toBe('warning')
     await ui.unmount()
   })
 
   const many = DEBRIEF.replace(/◆ core\/skills.*\n/, Array.from({ length: 20 }, (_, i) => `◆ src/f${i}.ts — what ${i} — why ${i}\n`).join(''))
     .replace(/◆ hooks\/model.*\n/, '').replace(/◇ README.*\n/, '')
-  test('at 80 columns with 20 files and WHAT CHANGED unfolded, it caps at 8 rows and the options still render (ADV-007)', async ($, on) => {
-    expect(parseDebrief(many).files.length).toBe(20)
-    const ui = await debriefAt($, on, 80, { md: many })
-    expect((await ui.find({ key: 'debrief-sec-what-changed' }))?.text).toMatch(/×$/)
-    expect(await ui.find({ type: 'Text', text: /^… 14 more — widen to 110\+ cols or open debrief\.md$/ })).toBeDefined() // header + 20 files + footer = 22 rows, 8 shown
-    expect(await ui.find({ type: 'Link', text: 'src/f6.ts' })).toBeDefined() // the 7th file is the 8th row
-    expect(await ui.find({ type: 'Link', text: 'src/f7.ts' })).toBeUndefined()
-    for (const k of ['opt-approve', 'opt-revise', 'opt-merged', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
+  for (const [cols, rows] of [[120, 12], [120, 24], [120, 40], [100, 12], [100, 24], [100, 40], [80, 12], [80, 24], [80, 40]] as const) {
+    test(`fold to fit at ${cols}×${rows}: options in the tree, nothing open past the band unless the GATE line says it scrolls`, async ($, on) => {
+      const ui = await debriefAt($, on, cols, { md: many, rows, view: { ...shipView, story: { key: 'REQ-042:ship', open: ['WHAT CHANGED'] } } })
+      for (const k of ['opt-approve', 'opt-revise', 'opt-merged', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
+      const tree = await ui.drawn()
+      const scrolls = !!(await ui.find({ type: 'Text', text: /taller than the band — it scrolls/ }))
+      if (!scrolls) expect(treeRows(tree)).toBeLessThanOrEqual(rows - 1)
+      // 8 sections and 2 blocks folded, the chrome and the options are more than 11 rows: before it scrolls, the story
+      // collapses to one `STORY · 8 sections ›` row (REVIEW-2 #6); only if even that does not fit, it scrolls and says so.
+      const collapsed = await ui.find({ key: 'story-collapsed' })
+      if (rows === 12) {
+        expect(collapsed?.text).toMatch(/^STORY · 8 sections ›$/)
+        expect(await ui.find({ key: 'story-in-one-breath' })).toBeUndefined()
+        if (cols === 120) expect(scrolls).toBe(false) // at 120 the collapsed story, the options and the chrome fit: nothing below the fold
+      } else expect(collapsed).toBeUndefined()
+      if (rows === 40) expect(scrolls).toBe(false)
+      if (rows >= 24) { // WHAT CHANGED, the reader's unfold, wins: cut to fit with a `… n more` row, the rest folded
+        expect(await ui.find({ type: 'Text', text: /^… \d+ more rows? — / })).toBeDefined()
+        expect(await ui.find({ key: 'fold-diffstat' })).toBeDefined()
+      }
+      const seq = order(tree)
+      expect(at(seq, /^#opt-abort$/)).toBeGreaterThan(at(seq, /^STORY/)) // the story above the options, at every size
+      await ui.unmount()
+    })
+  }
+
+  test('the collapsed story opens on a press — then the page scrolls, and the GATE line says so', async ($, on) => {
+    const ui = await debriefAt($, on, 120, { md: many, rows: 12, view: undefined, layout: { height: 'max' } })
+    await ui.press({ key: 'tab-5' })
+    await ui.press({ key: 'story-collapsed' })
+    expect(await ui.find({ key: 'story-collapsed' })).toBeUndefined()
+    expect(order(await ui.drawn()).some(s => /^STORY · for: lead/.test(s))).toBe(true)
+    expect(await ui.find({ type: 'Text', text: /taller than the band — it scrolls/ })).toBeDefined()
+    for (const k of ['opt-approve', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
     await ui.unmount()
   })
 
-  test('at 100 columns with 20 files and WHAT CHANGED unfolded, the band is not pinned: 8 rows, then the options (M1)', async ($, on) => {
-    const ui = await debriefAt($, on, 100, { md: many })
-    expect((await ui.find({ key: 'debrief-sec-what-changed' }))?.text).toMatch(/×$/)
-    // count 1 + the two-line mermaid 2 + header 1 + 4 files = 8 rows; 16 of the 23 items left
-    expect(await ui.find({ type: 'Text', text: /^… 16 more — widen to 110\+ cols or open debrief\.md$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Link', text: 'src/f3.ts' })).toBeDefined()
-    expect(await ui.find({ type: 'Link', text: 'src/f4.ts' })).toBeUndefined()
-    for (const k of ['opt-approve', 'opt-revise', 'opt-merged', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
+  for (const key of ['REQ-099:ship', 'REQ-042:review']) test(`a stale view.story (key ${key}: another REQ or gate) reads as none — the defaults`, async ($, on) => {
+    const ui = await debriefAt($, on, 80, { view: { ...shipView, story: { key, open: ['HOW'] } } })
+    expect((await ui.find({ key: 'story-in-one-breath' }))?.text).toMatch(/×$/) // narrow's default: the first section unfolded
+    expect((await ui.find({ key: 'story-how' }))?.text).toMatch(/›$/) // the stale pin is not honoured
     await ui.unmount()
   })
 
-  test('the narrow note follows the narrow below setting, not a literal 84', async ($, on) => {
-    const ui = await debriefAt($, on, 100, { settings: { ...settings, narrowAt: 110 } })
-    expect(await ui.find({ type: 'Text', text: /^what · why dropped below 110 cols$/ })).toBeDefined()
+  test('open height, narrow: IN ONE BREATH is drawn unfolded with no × (folding it would do nothing)', async ($, on) => {
+    const ui = await debriefAt($, on, 80, { rows: 24, layout: { height: 'open' } })
+    expect(await ui.find({ key: 'story-in-one-breath' })).toBeUndefined()
+    const head = (await ui.findAll({ type: 'Text' })).find(t => /^IN ONE BREATH/.test(t.text))
+    expect(head?.text).not.toMatch(/×/)
+    expect(await ui.find({ type: 'Text', text: /^The pane tells the story of a REQ\.$/ })).toBeDefined()
     await ui.unmount()
   })
 
-  const readers: { reader: 'warm' | 'handover'; tone: string; depth: string }[] = [
-    { reader: 'warm', tone: 'success', depth: 'the delta' }, { reader: 'handover', tone: 'permission', depth: 'files first' },
+  for (const cols of [120, 80]) test(`QUESTIONS at ${cols}: wide, \`Q … → answer (pointer)\` as question · answer with the pointer a link; a trailing (path:line) in prose is a link too`, async ($, on) => {
+    const md = DEBRIEF.replace('Q why not a dialog? → ADR-003', 'Q why not a dialog? → a dialog ends the turn (core/skills/debrief.md:77)\nQ and the hook? → it reads the trail')
+      .replace('T1,T2 → T3 · 3 agents — ADR-003', 'T1,T2 → T3 · 3 agents (hooks/model.ts:42)')
+    {
+      const ui = await debriefAt($, on, cols, { md, view: { ...shipView, story: { key: 'REQ-042:ship', open: ['QUESTIONS YOU MAY GET', 'HOW'] } } })
+      const qLink = await ui.find({ type: 'Link', text: /core\/skills\/debrief\.md:77$/ }) // a Link's text carries its href first
+      if (cols === 120) {
+        expect(qLink?.props.href).toMatch(/core\/skills\/debrief\.md:77:1$/)
+        expect(await ui.find({ type: 'Text', text: /^Q why not a dialog\?$/ })).toBeDefined()
+        expect(await ui.find({ type: 'Text', text: /^a dialog ends the turn$/ })).toBeDefined()
+        expect(await ui.find({ type: 'Text', text: /^Q and the hook\?$/ })).toBeDefined() // no pointer: the answer alone
+        expect(await ui.find({ type: 'Text', text: /^it reads the trail$/ })).toBeDefined()
+      } else expect(await ui.find({ type: 'Text', text: /^Q why not a dialog\?$/ })).toBeUndefined() // narrow: the unfolded line as prose, not two cells (its trailing pointer is still a link)
+      expect((await ui.find({ type: 'Link', text: /hooks\/model\.ts:42$/ }))?.props.href).toMatch(/hooks\/model\.ts:42:1$/)
+      await ui.unmount()
+    }
+  })
+
+  test('/flight debrief opens the tab of the gate the story was written for, not the live phase\'s', async ($, on) => {
+    const ui = await debriefAt($, on, 120, { md: storyAt('architect'), deck: deckAt(3), gate: {}, view: undefined, layout: undefined })
+    await $.command.run({ command: 'flight', args: 'debrief' } as never)
+    await settle(() => false)
+    expect(order(await ui.drawn()).some(s => /^STORY · for: lead/.test(s))).toBe(true) // the story itself, not `story written at architect — tab 2`
+    expect(await ui.find({ key: 'story-tab' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('a folded evidence block opens on a press and keeps its place', async ($, on) => {
+    const ui = await debriefAt($, on, 120, { rows: 30, view: undefined, layout: { height: 'max' } })
+    await ui.press({ key: 'tab-5' })
+    expect(await ui.find({ key: 'fold-diffstat' })).toBeDefined()
+    await ui.press({ key: 'fold-diffstat' })
+    expect(await ui.find({ key: 'fold-diffstat' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^DIFFSTAT$/ })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('open height: GATE, the story head and IN ONE BREATH, ⤢ for the rest, the options last', async ($, on) => {
+    const ui = await debriefAt($, on, 120, { rows: 24, layout: { height: 'open' } })
+    const seq = order(await ui.drawn())
+    expect(at(seq, /^GATE /)).toBeLessThan(at(seq, /^STORY/))
+    expect(at(seq, /^IN ONE BREATH/)).toBeGreaterThan(at(seq, /^STORY/))
+    expect(at(seq, /^#evidence$/)).toBeGreaterThan(at(seq, /^IN ONE BREATH/))
+    expect(at(seq, /^#opt-approve$/)).toBeGreaterThan(at(seq, /^#evidence$/))
+    expect((await ui.find({ key: 'evidence' }))?.text).toMatch(/^⤢ the story · WHAT APPROVING SETS IN MOTION · DIFFSTAT$/)
+    expect(await ui.find({ type: 'Text', text: /^HOW$/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^DIFFSTAT/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  const pages = [
+    { n: 1, gate: 'spec', block: /^ACCEPTANCE CRITERIA/, tense: true },
+    { n: 2, gate: 'architect', block: /^TASKS/, tense: true },
+    { n: 3, gate: 'implement', block: /^FILES/, tense: false },
+    { n: 4, gate: 'review', block: /^FINDINGS/, tense: false },
+    { n: 5, gate: 'ship', block: /^DIFFSTAT/, tense: false },
   ]
-  for (const x of readers) for (const cols of [120, 100, 80] as const) test(`a ${x.reader} reader at ${cols} columns: its tone and depth from the head`, async ($, on) => {
-    const ui = await debriefAt($, on, cols, { md: DEBRIEF.replace('reader: cold', `reader: ${x.reader}`) })
-    expect((await ui.find({ type: 'Text', text: new RegExp(`^${x.reader}$`) }))?.props.color).toBe(x.tone)
-    expect(await ui.find({ type: 'Text', text: new RegExp(`reader → ${x.depth}`) })).toBeDefined()
-    expect(await ui.find({ key: 'opt-approve' })).toBeDefined()
+  for (const p of pages) test(`phase ${p.n} (${p.gate}): GATE → the story → the evidence → the options, last; the tense of its gate`, async ($, on) => {
+    const ui = await debriefAt($, on, 120, { md: storyAt(p.gate), deck: deckAt(p.n), view: { ...shipView, tab: p.n }, gate: {} })
+    const seq = order(await ui.drawn())
+    const g = at(seq, /^GATE ● awaiting/), s = at(seq, /^STORY/), b = at(seq, p.block), o = at(seq, /^#opt-/)
+    expect(g).toBeGreaterThanOrEqual(0)
+    expect(s).toBeGreaterThan(g)
+    expect(b).toBeGreaterThan(s)
+    expect(o).toBeGreaterThan(b)
+    expect(seq.slice(o).some(x => /^STORY|^IN ONE BREATH|^HOW$/.test(x))).toBe(false) // nothing of the story after the options
+    expect(!!(await ui.find({ type: 'Text', text: /^WHAT WILL CHANGE$/ }))).toBe(p.tense)
+    expect(!!(await ui.find({ type: 'Text', text: /^WHAT WILL BE CHECKED$/ }))).toBe(p.tense)
+    expect(!!(await ui.find({ type: 'Text', text: /^WHAT CHANGED$/ }))).toBe(!p.tense)
+    // At implement and review the page's own grid is the files table: the story does not repeat it.
+    expect(!!(await ui.find({ type: 'Text', text: /^why$/ }))).toBe(p.n !== 3 && p.n !== 4)
     await ui.unmount()
   })
 
-  test('no debrief.md: the view says so and how to make one; the options still follow', async ($, on) => {
+  for (const tab of [3, 4, 5]) test(`the story only on the tab of its gate (review), tab ${tab}: elsewhere one faint line naming it`, async ($, on) => {
+    const ui = await debriefAt($, on, 120, { md: storyAt('review'), view: { ...shipView, tab } })
+    expect(!!(await ui.find({ type: 'Text', text: /^STORY$/ }))).toBe(tab === 4)
+    if (tab !== 4) expect((await ui.find({ key: 'story-tab' }))?.text).toMatch(/^story written at review — tab 4$/)
+    if (tab !== 4) expect((await ui.find({ type: 'Text', text: /^story written at review — tab 4$/ }))?.props.color).toBe('inactive')
+    await ui.unmount()
+  })
+  for (const tab of [3, 5]) test(`a head without \`gate:\` (0.10.0) is the ship's story, tab ${tab}`, async ($, on) => {
+    const ui = await debriefAt($, on, 120, { view: { ...shipView, tab } })
+    expect(!!(await ui.find({ type: 'Text', text: /^STORY$/ }))).toBe(tab === 5)
+    if (tab === 3) expect((await ui.find({ key: 'story-tab' }))?.text).toMatch(/^story written at ship — tab 5$/)
+    await ui.unmount()
+  })
+
+  for (const x of [{ reader: 'warm', tone: 'success', depth: 'the delta' }, { reader: 'handover', tone: 'permission', depth: 'files first' }] as const) {
+    for (const cols of [120, 100, 80] as const) test(`a ${x.reader} reader at ${cols} columns: its tone and depth from the head`, async ($, on) => {
+      const ui = await debriefAt($, on, cols, { md: DEBRIEF.replace('reader: cold', `reader: ${x.reader}`) })
+      expect((await ui.find({ type: 'Text', text: new RegExp(`^${x.reader}$`) }))?.props.color).toBe(x.tone)
+      expect(await ui.find({ type: 'Text', text: new RegExp(`reader → ${x.depth}`) })).toBeDefined()
+      expect(await ui.find({ key: 'opt-approve' })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test('no debrief.md: the live gate\'s page says so and how to make one; the options still follow', async ($, on) => {
     const ui = await debriefAt($, on, 120, { md: null })
-    expect(await ui.find({ type: 'Text', text: /^no debrief here yet — \/debrief writes one \(the working set is local to whoever ran the pipeline\)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^no story here yet — each gate writes debrief\.md \(the working set is local to whoever ran the pipeline\)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^STORY$/ })).toBeUndefined()
     expect(await ui.find({ key: 'opt-approve' })).toBeDefined()
     await ui.unmount()
   })
 
-  test('a partial debrief: the sections present, and a run /debrief hint', async ($, on) => {
+  test('a partial story: the sections present, a run /debrief hint, and how to name who it is for', async ($, on) => {
     const ui = await debriefAt($, on, 120, { md: 'IN ONE BREATH\nit tells the story\nWHY\nbecause\nHOW\nT1 → T2' })
     expect(await ui.find({ type: 'Text', text: /^3 of 8 sections · run \/debrief to write the rest$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^debrief\.md has no opening line saying who it is for — run \/debrief$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /debrief\.md has no opening line saying who it is for — run \/debrief$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^WHAT CHANGED$/ })).toBeUndefined()
     await ui.unmount()
   })
 
-  test('the ship tab: DEBRIEF with IN ONE BREATH, the reader and open ›; without the file, how to make one', async ($, on) => {
-    const ui = await debriefAt($, on, 120, { view: undefined })
-    await ui.press({ key: 'tab-5' })
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^The pane tells the story of a REQ\. One file, eight sections\.$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^for: lead · reader: cold — viewed 2\/7 at review/ })).toBeDefined()
-    await ui.press({ key: 'ship-debrief' })
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF · for: lead$/ })).toBeDefined()
+  test('a story table draws as a grid (header as written, numbers right), never as Markdown', async ($, on) => {
+    const md = storyAt('architect', DEBRIEF).replace('HOW\nT1,T2 → T3 · 3 agents — ADR-003', 'HOW\nI split it in three.\n| T | what | files | tier |\n|---|---|---|---|\n| T1 | the parser | hooks/model.ts | 1 |\n| T2 | the page | hooks/register.tsx | 12 |')
+    const ui = await debriefAt($, on, 120, { md, deck: deckAt(2), view: { ...shipView, tab: 2 }, gate: {} })
+    expect(await ui.find({ type: 'Text', text: /^tier$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ +12$/ })).toBeDefined() // right-aligned
+    expect((await ui.find({ type: 'Link', text: /hooks\/register\.tsx$/ }))?.props.href).toMatch(/^vscode:\/\/file\/.*hooks\/register\.tsx:1:1$/) // a path column: a link to the editor
+    expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
     await ui.unmount()
   })
 
-  test('the ship tab without debrief.md', async ($, on) => {
-    const ui = await debriefAt($, on, 120, { md: null, view: { req: 'REQ-042', tab: 5, sub: { kind: 'page' }, home: false } })
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^no debrief here yet/ })).toBeDefined()
-    expect(await ui.find({ key: 'ship-debrief' })).toBeUndefined()
-    await ui.unmount()
-  })
-
-  test('/flight debrief opens it; ‹ back returns to the phase page; the GATE line\'s debrief › opens it again', async ($, on) => {
-    const ui = await debriefAt($, on, 120, { view: undefined })
-    const run = async (args: string) => ((await $.command.run({ command: 'flight', args } as never)) as { text?: string }).text ?? ''
-    expect(await run('debrief')).toMatch(/Debrief open/)
+  test('a render only reads, no write and no child process: the ship tab with a story and a mermaid fence', async ($, on) => {
+    const reads = countReads(on)
+    const runs = countRuns(on)
+    const ui = await debriefAt($, on, 120)
     await settle(() => false)
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF · for: lead$/ })).toBeDefined()
-    await ui.press({ key: 'back' })
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF · for: lead$/ })).toBeUndefined()
-    expect(await ui.find({ key: 'gate-debrief' })).toBeDefined() // the ship page, its GATE line
-    await ui.press({ key: 'gate-debrief' })
-    expect(await ui.find({ type: 'Text', text: /^DEBRIEF · for: lead$/ })).toBeDefined()
+    for (const [k, n] of Object.entries(reads)) expect(`${k} ×${n}`).toBe(`${k} ×${['settings', 'deck', 'layout'].includes(k) ? Math.min(n, 2) : 1}`)
+    expect(runs).toEqual([])
+    expect(await ui.find({ type: 'Code' })).toBeDefined() // nothing drawn yet: the source
     await ui.unmount()
   })
 
-  test('a debrief round is not a gate round: not counted on the GATE line, not in the phase line', () => {
-    expect(phaseLine({ n: 5, state: 'done', rounds: [{ decision: 'approve', note: '' }, { decision: 'debrief', note: 'lead · skip' }] })).toBe('approve · 1 round')
-    expect(phaseLine({ n: 5, state: 'gate', rounds: [{ decision: 'debrief', note: 'skip' }] })).toBe('at the gate')
+  for (const [note, text] of [['unsure', /^couldn’t guess yet$/], ['skip', /^skipped — straight to the design$/], ['RetryPolicy.cs and Startup.cs', /^RetryPolicy\.cs and Startup\.cs$/]] as const) test(`YOU SAID: ${note} → ${text.source}`, async ($, on) => {
+    {
+      const t: FlightTrail = { 'REQ-042': { architect: { rounds: [{ at: 0, decision: 'predict', note }, { at: 1, decision: 'approve', note: '' }], runs: [], card: null } } }
+      const ui = await debriefAt($, on, 120, { md: null, trail: t, view: { ...shipView, tab: 2 } })
+      expect(await ui.find({ type: 'Text', text })).toBeDefined()
+      await ui.unmount()
+    }
+  })
+
+  for (const cols of [120, 100]) test(`architect at ${cols}: YOU SAID beside CLAUDE FOUND from 110 columns, stacked below`, async ($, on) => {
+    {
+      const ui = await debriefAt($, on, cols, { md: null, view: { ...shipView, tab: 2 } })
+      const seq = order(await ui.drawn())
+      expect(seq.some(s => /^YOU SAID/.test(s))).toBe(true)
+      expect(!!(await ui.find({ key: 'fold-you-said' })) || seq.some(s => /^CLAUDE FOUND/.test(s))).toBe(true)
+      const drawn = await ui.drawn()
+      const rowHas = (n: unknown): boolean => {
+        const x = n as Node
+        if (!x || typeof x !== 'object') return false
+        if (x.type === 'Box' && x.props?.flexDirection === 'row' && /YOU SAID/.test(textOf(x)) && /CLAUDE FOUND/.test(textOf(x))) return true
+        return kidsOf(x).some(rowHas)
+      }
+      expect(rowHas(drawn)).toBe(cols >= 110)
+      await ui.unmount()
+    }
+  })
+})
+
+describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
+  /**
+   * A real scan over a stubbed vault (one REQ folder) and this test's child-process answer; the atoms scan writes
+   * are left real. `session.start` scans once; the heartbeat (every 15 s on the mock clock) scans again.
+   */
+  const scanned = (on: On, o: { st: object; md: string | null; run: (argv: readonly string[]) => object; layout?: object | null; extra?: Record<string, string>; view?: object | null }) => {
+    const clock = mock.clock(on, { now: 10_000_000 })
+    mock.store(on)
+    on('command.register', async () => ({ value: { command: 'flight' } }) as never)
+    on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
+    on('session.cwd', async () => ({ value: 'D:/repo' }) as never)
+    on('fs.exists', async ($, e) => ({ value: (e as { path: string }).path.endsWith('D:/repo/.adlc') }) as never)
+    on('fs.list', async ($, e) => ({ value: (e as { path: string }).path.endsWith('D:/repo/.adlc/specs') ? [{ kind: 'dir', name: 'REQ-042-payment-retries' }] : [] }) as never)
+    files(on, { [`${FOLDER}/pipeline-state.json`]: JSON.stringify(o.st), ...(o.md === null ? {} : { [`${FOLDER}/debrief.md`]: o.md }), ...(o.extra ?? {}) })
+    const runs: string[][] = []
+    on('process.run', async ($, e) => { const argv = (e as { argv: readonly string[] }).argv; runs.push([...argv]); return { value: o.run(argv) } as never })
+    state(on, 'settings', settings)
+    if (o.layout !== null) state(on, 'layout', o.layout ?? { height: 'max' }) // null: the real state, so the mod's writes land
+    if (o.view !== null) state(on, 'view', o.view)
+    state(on, 'trail', {})
+    state(on, 'lanes', [])
+    return { runs, clock }
+  }
+  const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
+  const no = { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+  const WIDTH = String(118 - 18) // the story column at 120: the band's 118 less the 18-column gutter
+  /** session.start's scan, a draw at 120 (the width scan() draws for next), then the heartbeat's scan. */
+  const scanDrawScan = async ($: Parameters<TestBody>[0], clock: ReturnType<typeof mock.clock>) => {
+    await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+    await clock.settle()
+    const first = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    await first.unmount()
+    await clock.advance(16_000)
+    await clock.settle()
+  }
+
+  test('mermaid: drawn by mermaid-ascii in scan() at the width the last draw used, cached, then drawn as its lines', async ($, on) => {
+    const md = storyAt('ship', DEBRIEF.replace('  A --> B', '  Scan1 --> Drawn1'))
+    const { runs, clock } = scanned(on, {
+      st: { currentPhase: 5, gateState: 'awaiting' }, md, view: shipView,
+      run: argv => (argv[0] === 'mermaid-ascii' ? ok('┌───────┐\n│ Scan1 │\n└───────┘\n') : no),
+    })
+    await scanDrawScan($, clock)
+    expect(runs.filter(r => r[0] === 'mermaid-ascii' && r[2] === WIDTH)).toEqual([['mermaid-ascii', '--max-width', WIDTH]]) // once: cached by width and source
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    expect(await ui.find({ type: 'Text', text: /^│ Scan1 │$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Code' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('mermaid: the binary missing — the source, with a one-time note; more than five nodes — the source, never run', async ($, on) => {
+    const md = storyAt('ship', DEBRIEF.replace('  A --> B', '  Gone1 --> Gone2').replace('HOW\n', 'HOW\n```mermaid\nflowchart LR\n  P-->Q-->R-->S-->T-->U\n```\n'))
+    const { runs, clock } = scanned(on, {
+      st: { currentPhase: 5, gateState: 'awaiting' }, md, view: shipView,
+      run: argv => { if (argv[0] === 'mermaid-ascii') throw new Error('ENOENT'); return no },
+    })
+    await scanDrawScan($, clock)
+    expect(runs.filter(r => r[0] === 'mermaid-ascii' && r[2] === WIDTH).length).toBe(1) // the six-node fence is never sent
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    const codes = await ui.findAll({ type: 'Code' })
+    expect(codes.length).toBe(2)
+    expect(codes.every(c => c.props.language === 'mermaid' && c.props.wrap === 'truncate-end')).toBe(true)
+    const notes = await ui.findAll({ type: 'Text', text: /^mermaid-ascii not found — showing source$/ })
+    expect(notes.length).toBe(1)
+    expect(notes[0]?.props.color).toBe('inactive') // faint (D9)
+    await ui.unmount()
+  })
+
+  test('YOU SAID reads the vault trail (pipeline-state phases), not only the mod\'s own store', async ($, on) => {
+    const { clock } = scanned(on, {
+      st: { currentPhase: 3, gateState: 'awaiting', phases: { 2: { gates: [{ at: '2026-11-08T10:00Z', decision: 'predict', note: 'the retry policy and its tests' }, { at: '2026-11-08T10:05Z', decision: 'approve', note: '' }] } } },
+      md: null, view: { ...shipView, tab: 2 }, run: () => no,
+    })
+    await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    expect(await ui.find({ type: 'Text', text: /^the retry policy and its tests$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /predict answered/ })).toBeDefined() // the architect tab's status line
+    await ui.unmount()
+  })
+
+  for (const [note, text, word] of [['unsure', /^couldn’t guess yet$/, /predict unsure/], ['skip', /^skipped — straight to the design$/, /predict skipped/]] as const) {
+    test(`YOU SAID ${note}, from the vault trail (phases[2].gates), the mod's own store empty`, async ($, on) => {
+      const { clock } = scanned(on, {
+        st: { currentPhase: 3, gateState: 'awaiting', phases: { 2: { gates: [{ at: '2026-11-08T10:00Z', decision: 'predict', note }, { at: '2026-11-08T10:05Z', decision: 'approve', note: '' }] } } },
+        md: null, view: { ...shipView, tab: 2 }, run: () => no,
+      })
+      await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+      await clock.settle()
+      const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+      expect(await ui.find({ type: 'Text', text })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: word })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test('a gate with a story opens the band at max, once per gate round: the reader\'s shrink to open then holds (REVIEW-2 #3)', async ($, on) => {
+    const { clock } = scanned(on, {
+      st: { currentPhase: 5, gateState: 'awaiting' }, md: storyAt('ship'), view: null, run: () => no, layout: null,
+      extra: { [`${FOLDER}/.awaiting-approval`]: SHIP_MARKER },
+    })
+    await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    expect((await ui.find({ key: 'size' }))).toBeUndefined() // the band's one row: a collapsed band is left alone
+    await $.command.run({ command: 'flight', args: 'REQ-042' } as never) // opens it — at `open`, then the scan finds the gate with its story
+    await clock.advance(200)
+    await clock.settle()
+    await settle(() => false)
+    expect((await ui.find({ key: 'size' }))?.text).toBe('⤡') // at max
+    await ui.press({ key: 'size' }) // the reader shrinks it
+    expect((await ui.find({ key: 'size' }))?.text).toBe('⤢')
+    await clock.advance(16_000) // the heartbeat's scan: the same gate round
+    await clock.settle()
+    await settle(() => false)
+    expect((await ui.find({ key: 'size' }))?.text).toBe('⤢') // not forced again
+    await ui.unmount()
+  })
+})
+
+describe('gate reply lock', () => {
+  test('a reply holds while an agent works for it: the turn ending does not offer the gate again; an aborted turn lets go', async ($, on) => {
+    atGate(on, { lanes: [{ ...lane, endedAt: null }] }) // a fixer the reply's turn sent to the background, still flying
+    const sent: string[] = []
+    on('prompt.submit', async ($, e) => { sent.push(e.text); return { text: e.text } })
+    on('turn.start', async () => ({ turnId: 't1' }))
+    on('turn.complete', async () => ({ text: '' }))
+    const end = (isAborted: boolean) => $.turn.complete({ turnId: 't1', usage: {}, reason: isAborted ? 'aborted' : 'answer', isAborted, answer: '' } as never)
+    let ui = await mountPane($, 'terminal')
+    await ui.press({ key: 'opt-approve' })
+    await settle(() => sent.length > 0)
+    await ui.unmount()
+    await end(false) // Claude ends its turn; the marker is unchanged and the fixer still flies
+    ui = await mountPane($, 'terminal')
+    expect(await ui.find({ type: 'Text', text: /sent.* — round 1 working/ })).toBeDefined()
+    await ui.press({ key: 'opt-approve' })
+    await settle(() => false)
+    expect(sent.length).toBe(1) // one click, one reply: the gate is not offered again
+    await ui.unmount()
+    await end(true) // a stopped run never leaves the card locked
+    ui = await mountPane($, 'terminal')
+    expect(await ui.find({ type: 'Text', text: /awaiting — implement/ })).toBeDefined()
+    await ui.unmount()
   })
 })

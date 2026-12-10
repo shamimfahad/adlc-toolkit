@@ -66,8 +66,8 @@ export type FlightSub =
   | { kind: 'lane'; id: string }
   | { kind: 'diff'; path: string }
   | { kind: 'mermaid'; n: number }
-  /** The REQ's debrief.md, parsed (model.ts parseDebrief). `open`: below 84 columns, the section unfolded ('' none; absent WHAT CHANGED). */
-  | { kind: 'debrief'; open?: string }
+// 0.11.0: no `debrief` sub-view — the story is the gate page's body (register.tsx phasePage). A view 0.10.0 stored
+// with `sub.kind === 'debrief'` matches no branch of the router and falls through to the phase page.
 
 export type FlightView = {
   req: string | null
@@ -77,6 +77,12 @@ export type FlightView = {
   home?: boolean
   /** History: the row whose first or last state is unfolded. */
   hist?: { id: string; which: 'first' | 'last' } | null
+  /**
+   * The gate page's unfolds (0.11.0): the story sections and evidence blocks (`block:FILES`) the reader opened,
+   * oldest first, for the story `key` (`<req>:<gate>`). A different key reads as none — a new story starts folded
+   * to fit. The draw folds the rest to fit the band (model.ts fitStory); only these are state.
+   */
+  story?: { key: string; open: string[] }
 }
 
 /** One row of the History tab: a folder in flight, a kept folder, or a record of finished work. */
@@ -200,6 +206,8 @@ export type FlightLayout = {
   narrow?: boolean
   /** The gate's `[⟳ compact first]` toggle: the next option sent compacts first. */
   compactFirst?: boolean
+  /** The gate round (`<req>:<phase>:<marker mtime>`) last opened at `max` for its story: once per round, so a shrink to `open` holds. */
+  autoMax?: string
 }
 
 /** 0.8.1: the diff the cockpit shows, read by the press that opened it (git is never asked while drawing). */
@@ -225,7 +233,8 @@ declare module 'claude-code' {
       gate: Record<string, FlightGateAsk>
       strip: FlightStripEntry[]
       layout: FlightLayout
-      pending: { req: string; at: number } | null
+      /** `marker` = the answered gate's `.awaiting-approval` mtime; `started` = its turn began. */
+      pending: { req: string; at: number; marker?: number | null; started?: boolean } | null
       diff: FlightDiff | null
     }
   }
