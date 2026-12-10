@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shamimfahad/adlc-toolkit/blob/main/core/ui/adlc-catalog.v1.json",
+  "catalogId": "https://github.com/shamimfahad/adlc-toolkit/blob/main/core/ui/adlc-catalog.v1.json",
+  "protocolVersion": "1.0",
+  "title": "ADLC flightdeck catalog",
+  "description": "Components the ADLC pipeline may draw. Hook-owned surfaces (band, gate, phase, live) may use every component. The model-owned aside surface may use only those marked metadata.extensions.adlc_modelAllowed = true. That mark is enforced by `adlc.mjs ui`, never by a renderer: A2UI renderers ignore extension keys they do not know.",
+  "instructions": "You may only write to the surface aside:<REQ_ID>, through `adlc.mjs ui aside`. Use Callout, Note, FileLink, DiagramBlock and KeyValue. Never restate gate evidence; the gate surface already shows all of it. Every claim names where to look (FileLink).",
+  "metadata": {
+    "extensions": {
+      "adlc_ownership": {
+        "hook": ["band", "gate:*", "phase:*", "live:*"],
+        "model": ["aside:*"]
+      },
+      "adlc_budgets": { "asideComponentsMax": 12, "asideBytesMax": 4096 }
+    }
+  },
+  "components": {
+    "Band": {
+      "type": "object",
+      "allowedParents": ["Surface"],
+      "description": "The one-to-three-row bar above the prompt. Its children change with pipeline state.",
+      "properties": {
+        "component": { "const": "Band" },
+        "state": { "enum": ["idle", "running", "fanout", "gate", "findings", "boundary", "blocked"] },
+        "children": { "$ref": "common_types.json#/$defs/ChildList" },
+        "expandable": { "type": "boolean" }
+      },
+      "required": ["component", "state", "children"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "ReqStrip": {
+      "type": "object",
+      "description": "In-flight REQs side by side (started, not at last phase). Click selects.",
+      "properties": {
+        "component": { "const": "ReqStrip" },
+        "reqs": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "reqs"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "PhaseStrip": {
+      "type": "object",
+      "description": "Phase tabs for one REQ; collapses to a list below the narrow-width cutoff.",
+      "properties": {
+        "component": { "const": "PhaseStrip" },
+        "phases": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "current": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "phases", "current"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "StatusLine": {
+      "type": "object",
+      "description": "phase chip · agent · step · context %. Tokens only, never money.",
+      "properties": {
+        "component": { "const": "StatusLine" },
+        "phase": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "agent": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "step": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "contextPct": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "tone": { "enum": ["normal", "warn", "error"] }
+      },
+      "required": ["component", "phase"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "ContextMeter": {
+      "type": "object",
+      "properties": {
+        "component": { "const": "ContextMeter" },
+        "pct": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "showCompact": { "$ref": "common_types.json#/$defs/DynamicBoolean" }
+      },
+      "required": ["component", "pct"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "AgentCard": {
+      "type": "object",
+      "description": "Live agent: TASK, tier, role, tokens, steps, last tool calls, files vs plan, verdict.",
+      "properties": {
+        "component": { "const": "AgentCard" },
+        "agentId": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "role": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tier": { "enum": ["fast", "balanced", "deep"] },
+        "task": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tokens": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "steps": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "lastTools": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "filesVsPlan": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "verdict": { "enum": ["running", "pass", "warn", "fail", "pending"] },
+        "compact": { "type": "boolean" }
+      },
+      "required": ["component", "agentId", "role"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "GateCard": {
+      "type": "object",
+      "allowedParents": ["Surface"],
+      "description": "A human gate. Shows all evidence; children are evidence blocks, then options last.",
+      "properties": {
+        "component": { "const": "GateCard" },
+        "reqId": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "gate": { "enum": ["spec", "architect", "implement", "review", "wrapup", "ship", "bugfix", "task"] },
+        "recommendation": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "viewed": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "evidence": { "$ref": "common_types.json#/$defs/ChildList", "description": "Evidence blocks, drawn in order before the options." },
+        "options": { "$ref": "common_types.json#/$defs/ChildList", "description": "GateOption ids, drawn last." }
+      },
+      "required": ["component", "reqId", "gate", "evidence", "options"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "GateOption": {
+      "type": "object",
+      "allowedParents": ["GateCard"],
+      "description": "One gate choice. Hotkey is a lowercase letter that fires only after focus.",
+      "properties": {
+        "component": { "const": "GateOption" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "hotkey": { "type": "string", "pattern": "^[a-z]$" },
+        "recommended": { "type": "boolean" },
+        "consequence": { "$ref": "common_types.json#/$defs/DynamicString", "description": "What choosing it sets in motion (VOICE: every option states its consequence)." },
+        "needsArg": { "type": "boolean", "description": "The reply needs words after the label (e.g. revise: <what>); the renderer fills the prompt instead of sending." },
+        "requiresTyping": { "type": "string", "description": "e.g. the REQ id on the ship gate" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "label", "action"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "FindingsGrid": {
+      "type": "object",
+      "description": "Review findings with severity, Where, Disagreement, and accept/reject per row.",
+      "properties": {
+        "component": { "const": "FindingsGrid" },
+        "rows": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "rows"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "PlanVsActual": {
+      "type": "object",
+      "properties": {
+        "component": { "const": "PlanVsActual" },
+        "rows": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "rows"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "Section": {
+      "type": "object",
+      "description": "A titled block of gate evidence (ACCEPTANCE CRITERIA, TASKS, STORY, WHAT APPROVING SETS IN MOTION, …). Foldable on narrow widths; a gate never hides one.",
+      "properties": {
+        "component": { "const": "Section" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "folded": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "children": { "$ref": "common_types.json#/$defs/ChildList" }
+      },
+      "required": ["component", "title", "children"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "Markdown": {
+      "type": "object",
+      "description": "Prose from a vault file (a debrief section, a spec excerpt). Hook/mod-owned: the model's aside uses Note, never Markdown, so it cannot restate evidence at length.",
+      "properties": {
+        "component": { "const": "Markdown" },
+        "text": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "source": { "$ref": "common_types.json#/$defs/DynamicString", "description": "Vault-relative path the text came from." }
+      },
+      "required": ["component", "text"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "Checklist": {
+      "type": "object",
+      "description": "Rows with a state: acceptance criteria, tasks, consequences. rows: [{ text, state: done|open|fail|skip, where? }].",
+      "properties": {
+        "component": { "const": "Checklist" },
+        "rows": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "rows"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "DiffStat": {
+      "type": "object",
+      "description": "Files touched: rows [{ path, status: A|M|D|R|?, add, del, from? }], each a link and a diff.",
+      "properties": {
+        "component": { "const": "DiffStat" },
+        "rows": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "rows"],
+      "metadata": { "extensions": { "adlc_modelAllowed": false } }
+    },
+    "FileLink": {
+      "type": "object",
+      "description": "Opens the file in the developer's editor (editorUri setting). Marks it viewed.",
+      "properties": {
+        "component": { "const": "FileLink" },
+        "path": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "line": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "action": { "$ref": "common_types.json#/$defs/Action", "description": "Usually { functionCall: openFile }. Absent: the renderer opens the path itself." }
+      },
+      "required": ["component", "path"],
+      "metadata": { "extensions": { "adlc_modelAllowed": true } }
+    },
+    "DiagramBlock": {
+      "type": "object",
+      "description": "Mermaid source; rendered via mermaid-ascii in the terminal, native Mermaid elsewhere; source fallback.",
+      "properties": {
+        "component": { "const": "DiagramBlock" },
+        "mermaid": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "caption": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "mermaid"],
+      "metadata": { "extensions": { "adlc_modelAllowed": true } }
+    },
+    "KeyValue": {
+      "type": "object",
+      "properties": {
+        "component": { "const": "KeyValue" },
+        "pairs": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "pairs"],
+      "metadata": { "extensions": { "adlc_modelAllowed": true } }
+    },
+    "Callout": {
+      "type": "object",
+      "description": "Short highlighted note. Must carry at least one FileLink child (invariant 8: claims name where to look).",
+      "properties": {
+        "component": { "const": "Callout" },
+        "tone": { "enum": ["info", "warn", "risk"] },
+        "text": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "children": { "$ref": "common_types.json#/$defs/ChildList" }
+      },
+      "required": ["component", "text", "children"],
+      "metadata": { "extensions": { "adlc_modelAllowed": true } }
+    },
+    "Note": {
+      "type": "object",
+      "properties": {
+        "component": { "const": "Note" },
+        "text": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "text"],
+      "metadata": { "extensions": { "adlc_modelAllowed": true } }
+    }
+  },
+  "functions": {
+    "openFile": {
+      "type": "object",
+      "description": "Opens a file in the developer's editor (editorUri setting) and marks it viewed.",
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true,
+      "properties": {
+        "@call": { "const": "openFile" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "path": { "$ref": "common_types.json#/$defs/DynamicString" },
+            "line": { "$ref": "common_types.json#/$defs/DynamicNumber" }
+          },
+          "required": ["path"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "compactSession": {
+      "type": "object",
+      "description": "Compacts the session's context ($.session.compact). Offered at phase boundaries.",
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true,
+      "properties": {
+        "@call": { "const": "compactSession" }
+      },
+      "required": ["@call"]
+    }
+  },
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        { "$ref": "#/components/Band" },
+        { "$ref": "#/components/ReqStrip" },
+        { "$ref": "#/components/PhaseStrip" },
+        { "$ref": "#/components/StatusLine" },
+        { "$ref": "#/components/ContextMeter" },
+        { "$ref": "#/components/AgentCard" },
+        { "$ref": "#/components/GateCard" },
+        { "$ref": "#/components/GateOption" },
+        { "$ref": "#/components/FindingsGrid" },
+        { "$ref": "#/components/PlanVsActual" },
+        { "$ref": "#/components/Section" },
+        { "$ref": "#/components/Markdown" },
+        { "$ref": "#/components/Checklist" },
+        { "$ref": "#/components/DiffStat" },
+        { "$ref": "#/components/FileLink" },
+        { "$ref": "#/components/DiagramBlock" },
+        { "$ref": "#/components/KeyValue" },
+        { "$ref": "#/components/Callout" },
+        { "$ref": "#/components/Note" }
+      ],
+      "discriminator": { "propertyName": "component" }
+    },
+    "anyFunction": {
+      "oneOf": [
+        { "$ref": "#/functions/openFile" },
+        { "$ref": "#/functions/compactSession" }
+      ],
+      "discriminator": { "propertyName": "@call" }
+    }
+  }
+}
