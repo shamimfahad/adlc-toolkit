@@ -1,7 +1,7 @@
 # Plan v1.17: A2UI as the flightdeck's UI contract
 
 > **Status:** DESIGN APPROVED 2026-11-25 ("fix all & go with recommendations"). Review findings fixed in §2–§7; §6 decisions taken. Next: `/spec` for tranche 1.17.0.
-> **Numbering (proposed):** toolkit 1.17.0 / mod 0.13.0, assuming live cards (1.16.0 / 0.12.0) land first. The mod on disk is 0.11.0; if 1.17 lands first it takes mod 0.12.0 and live cards move up one.
+> **Numbering (settled 2026-12-10):** 1.17 landed first, so the renderer is **mod 0.12.0** (REQ-004) and live cards move up one, to mod 0.13.0 (plan v1.16). The toolkit version was not bumped for the renderer; its CHANGELOG entry sits under `[Unreleased]`. What shipped: `## Applied` below.
 > **Decisions given (2026-11-25):** hybrid authoring · the terminal first, with the catalog as the shared UI contract across tools · build on the probe results and the review.
 
 ---
@@ -102,7 +102,7 @@ Option A, **our own mapper (catalog → engine primitives)**, is the only route:
 |---|---|---|
 | **1.17.0-a: probe** | P14–P16 in the kit; catalog validated | **Done** (kit 26/0). Live checks in `RUNBOOK-a2ui.md` still open; none blocks 1.17.0 |
 | **1.17.0: contract** | Lock `adlc-catalog.v1.json` (drop `adlc_draft`). `scripts/adlc-ui.mjs`, zero-dependency: `ui validate` (a hand-written checker for our 19 components: names, required props, ChildList refs resolve, ownership, budget, Callout→FileLink) and `ui aside --req <id>` (validates, writes the snapshot, refuses under autopilot/sprint). `ui stats` counts aside writes and bytes, read from each REQ's `ui/asides.jsonl`; it sees only REQs whose folder is still on disk, so a wrapped-up REQ drops out. ajv conformance against the official meta-schema stays in `docs/plans/probes/a2ui-catalog-check` as a test, never in a hook. **No hook changes.** | `adlc.mjs ui validate` passes on the catalog and on sample surfaces; `ui aside` rejects the hostile samples; the ajv conformance check passes |
-| **mod 0.13.0: renderer** | Processor + mapper. The mod builds its surfaces in memory from its existing model and renders through the mapper; reads and enforces the aside | Snapshot tests: mapped gate pages equal today's; a live `/proceed` looks identical to the version before |
+| **mod 0.12.0: renderer** (REQ-004, see `## Applied`) | Processor + mapper. The mod builds its surfaces in memory from its existing model and renders through the mapper; reads and enforces the aside | Snapshot tests: mapped gate pages equal today's; a live `/proceed` looks identical to the version before |
 | **1.17.1: hybrid** | Skill prose for `aside` at the architect and review gates | `ui stats` shows aside writes and bytes per gate |
 | **1.18 (later)** | The mod exports `.adlc/ui/<surface>.json` snapshots (on `watchPaths` if P15-watch passes live); a VS Code webview renderer. The non-Claude adapters have no hooks or mod, so they would render vault-derived states only, or need writers of their own | The same REQ renders in both |
 
@@ -124,6 +124,34 @@ Option A, **our own mapper (catalog → engine primitives)**, is the only route:
 - Token cost of the aside path: unmeasured; 1.17.1 counts writes and bytes (the trail sees no tokens).
 - Live P15 (CPU, flicker, lag; whether `watchPaths` fires) and P16 (focus-then-letter, own-message reply): `RUNBOOK-a2ui.md`. Only 1.18 depends on P15; P16's kit result already holds for the mapper's design.
 - ~~How `/autopilot` and `/sprint` are detected by `ui aside`~~ Resolved in 1.17.0: `/autopilot` is `pipeline-state.json` → `mode: "ship"`; `/sprint` is any `SPRINT-*.json` registry that lists the REQ as `running`, read in this checkout and in the main checkout (found through git's common dir, so a worktree sees it). Unreadable state refuses.
+
+## Applied
+
+**mod 0.12.0: renderer — REQ-004, 2026-12-10.** Built as §2 and §4 describe, with the decisions below. Toolkit version not bumped (owner); CHANGELOG under `[Unreleased]`.
+
+What shipped:
+- **Build per render, in memory** (`hooks/surfaces.ts`): `band`, `gate:<REQ>`, `phase:<REQ>:<n>`. Processor `apply()` (`hooks/a2ui.ts`, pure, prototype-free). Mapper with one adapter per catalog component (`hooks/mapper.tsx`), closures from a `ctx`. The surfaces are terminal-shaped (wrapped at the band's width, folds decided for its height); 1.18 builds its own.
+- **Chrome with no component** is drawn by the component it sits in, from bound data (ADR-005): `GateCard` the GATE line, card and compact-first row; `FindingsGrid` the compose row; `Band` `resume`, `⤢` and the level-1 row. No catalog change.
+- **Parity:** 67 golden trees from 0.11.0, captured before any change and never regenerated, equal today's (REQ, BUG and `/task` pages, every width class and fold, the band rows). Byte-identical on re-capture, also under two other time zones. A hook-suite test fails on a keyed Button no test presses.
+- **Band state** (§3) computed from the mod's own events. `blocked` has three causes, each with its own clear (turn error or abort, `ui.fault`, a scan that threw). The band looks the same in every state; a change writes one debug-log line `band: <state> (<cause>)` (owner: keep).
+- **The aside** (§2 guardrails 1–4), checked again in the mod (`hooks/aside.ts`, a copy of `adlc-ui.mjs`'s rules with no imports, held to it by a Node parity test; stricter, never looser). Drawn at max height only, below the evidence and above the options, under a dim `Claude's note` label with `· n dropped`; it stays drawn after a reply while the gate is open. Also refused, beyond §2: a symlinked `aside.json`; a note written before the marker (stale round); any `@`-key but `{"@path"}`; backticks in a path. Control characters become spaces; ids except the root get an `aside-` prefix (the root keeps `root`, which `checkSurface` requires; review round 2); a `DiagramBlock` draws as source, capped at 8 rows with `… N more rows of the diagram` (owner). A `KeyValue` is capped the same way: at most 8 rows, the last one `… N more rows` (review, CORR-004). A `line` (on a `FileLink` or in `openFile`'s args) must be a whole number from 1, stricter than the CLI's any finite number; anything else is dropped and counted (review, CORR-003).
+- **Tests added at review:** `tests/hooks/flightdeck-catalog.test.mjs` runs every surface the builder makes (the parity cells' pages and band, and Claude's note for a set of accepted notes) through `adlc-ui.mjs`'s `checkSurface` (hook suite; skipped with `catalog check NOT run` without `claude` on the PATH, failing instead when `CI` is set). `tests/hooks/flightdeck-a2ui-parity.test.mjs` holds `hooks/a2ui.ts` `apply()` to the CLI's `fold`: the same surfaces on valid messages, stricter on four named cases.
+
+Decisions taken at architect and implement (owner):
+- **FileLink keeps 0.11.0's link** (editor hyperlink, `code -g` on desktop) and does **not** mark the file viewed, against §4's "marks viewed". Parity first.
+- **Task REQ pages** join the parity fixtures.
+- **`queueScan`:** `$.clock.after` returns normally when the engine refuses a timer, so the planned try/catch alone can't see it. A rescan queued more than 5 s ago counts as lost and the next trigger re-queues; this is added to the try/catch, not instead of it. The catch stays for a timer call that throws at once (the engine does for a bad wait). The queue moved to `hooks/model.ts` `scanQueue` at review (fix round 1), so its tests drive the clock by hand; each queue is numbered, so a late clock answer can't stamp a newer one.
+- **`resume`** never worked in 0.11.0 (the engine refuses a mod's prompt that starts with `/`). It now runs `/proceed` or `/bugfix` through `$.command.run`, with a toast when refused.
+- **ADR-005** accepted: build per render; the owning adapter draws the chrome; golden trees prove parity.
+
+Not run (the owner has not confirmed them):
+- **AC12**, a live `/proceed` gate looking and acting as in 0.11.0: **not run**.
+- **Live P15 and P16** in `probes/RUNBOOK-a2ui.md`: **not run**. Only the kit results above hold.
+
+Still open:
+- FileLink's viewed mark (the catalog's "marks it viewed").
+- `scripts/adlc-ui.mjs` accepts a path with backticks (`` `..`/`..`/etc/hosts ``) that the opener's normalisation turns into `../..` (REQ-004 ADV-001). The mod refuses it; the CLI still writes it.
+- `scripts/adlc-ui.mjs` accepts an `{"@call": …}` in a text value and never checks its path (REQ-004 CAND-008). The mod drops it.
 
 ## Review findings and where each was fixed
 

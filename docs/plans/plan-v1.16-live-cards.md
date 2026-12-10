@@ -1,6 +1,8 @@
 # Plan v1.16 — live agent cards
 
-`adlc-flightdeck` `0.11.0 → 0.12.0` · toolkit `1.15.0 → 1.16.0` (only if the trail changes in §5 are taken) · version numbers proposed, not settled.
+`adlc-flightdeck` `0.12.0 → 0.13.0` · toolkit `1.15.0 → 1.16.0` (only if the trail changes in §5 are taken) · version numbers proposed, not settled.
+
+> **Note (2026-12-10, REQ-004).** The A2UI renderer (plan v1.17) landed first as mod 0.12.0, so live cards is now **mod 0.13.0**, and it builds on that renderer: the cards are a `live:<REQ>` surface of `AgentCard`s, built in memory by `hooks/surfaces.ts` and drawn by `hooks/mapper.tsx`, not hand-drawn JSX. Today's `AgentCard` adapter draws only the compact SO FAR row. Messaging an agent and dispatching a new one need catalog functions for message and spawn, which the v1 catalog does not have (its functions are `openFile` and `compactSession`). Where the sections below say 0.12.0 or describe drawing in `register.tsx`, read them through this note.
 
 Written 2026-11-18 from the owner's direction after reading [scasella/claude-flightdeck](https://github.com/scasella/claude-flightdeck) v0.6.1 against this mod at 0.11.0.
 
