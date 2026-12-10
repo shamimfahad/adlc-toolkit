@@ -26,6 +26,7 @@ dist/
 .adlc/bugs/**/source-writeback.md
 .adlc/bugs/**/last-seen.json
 .adlc/sprints/**/*.json
+.adlc/plan/.awaiting-approval
 .adlc/ui-auth.env
 
 # macOS Finder metadata

@@ -127,6 +127,17 @@ node $TOOLKIT_PATH/scripts/adlc.mjs ui aside --req <REQ id or REQ_PATH> --vault 
 
 To check a note before writing it, `ui validate --surface <file>` prints one line per problem (`<surface> · <component> · <rule> — <sentence>`); `ui validate` alone checks the catalog itself. `ui aside` never writes `pipeline-state.json` and writes no marker: it is not a gate and not an ask.
 
+## Plan gates — a gate with no REQ
+
+`/roadmap` gates decide a plan, not a work item, so there is no REQ folder to hold the marker or the state. A plan gate differs in four places and nowhere else:
+
+- **Marker** at `.adlc/plan/.awaiting-approval` — the same fields, with the `REQ:` line replaced by `Plan: <plan slug>`. `Phase:` is the gate's name.
+- **Header** `PLAN GATE <n>/<m> · <name> · <plan slug>`.
+- **No trail.** There is no `trail gate` call — it needs a `<REQ_PATH>`.
+- **No `pipeline-state.json`.** Nothing is stamped before the card; the marker is the gate's whole state.
+
+Every invariant above holds unchanged: card and marker both written, done kept apart from needs-decision, a recommendation, every option with its consequence, the decision last, the turn ends, and the user's reply is the answer. After a compaction, re-read the skill, this file and the plan marker. `/task`'s *Plan* gate (gate 1/2) is not one of these — it belongs to a REQ and follows the normal rules.
+
 ## Diagrams
 
 Text-first (invariant 6). Render a structural thing as compact text when it earns space — a DAG as `T1,T2 → T3,T4 → T5`. The full Mermaid stays in the artifact file, where it renders in Obsidian / GitHub / IDE preview. Don't add a dedicated "Diagrams: …" line — the file is already named in what's done.
