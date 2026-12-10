@@ -258,6 +258,7 @@ adlc-toolkit/
   templates/                # vault + in-REQ templates (stack-agnostic)
   adapters/<tool>/          # generated stubs — clone-and-go for each assistant
   scripts/adlc.mjs          # one command: `sync` (install+update) · `build` (regenerate adapters/)
+  scripts/adlc-ui.mjs       # `adlc.mjs ui validate · aside · stats` — checks A2UI against core/ui/adlc-catalog.v1.json
   docs/                     # quickstart, installation, fidelity matrix, per-tool guides
 ETHOS.md                    # the seven guiding principles
 ```

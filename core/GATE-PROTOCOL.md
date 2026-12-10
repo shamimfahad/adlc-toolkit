@@ -105,6 +105,28 @@ Gates never use the dialog (invariant 5). Every ask is skipped under `/autopilot
 
 **The `DEBRIEF ·` header.** `/debrief` run on its own starts its reply with `DEBRIEF · <REQ>` and writes no marker. With no gate open it ends with no `Decision →` line. With a gate open it is a reply that names no option, so it ends with that gate's `Decision →` line again (invariant 5). The trail hook reads a turn with a line starting `DEBRIEF · ` as a story, not a gate, the same as `ASK · Predict` and `ASK · Summary`. So a gate card must never carry a line that starts `DEBRIEF · ` — every card shows the story's line under the label `IN ONE BREATH`, and the ship card its watch line under the label `DEBRIEF` alone.
 
+## The aside
+
+An aside is the model's own short note at a gate — say, *"look at the retry loop in `src/pay/retry.ts` first"*. It sits beside the evidence (the card, the story, the files) and never replaces it: the card is still the whole gate, and a gate needs no aside. It is A2UI (the JSON format for UI that a renderer draws) checked against the toolkit's catalog, `core/ui/adlc-catalog.v1.json`. The catalog decides which components a model may use, the `aside:` surface name and the size limits; three rules are fixed in the script itself — the only action is an `openFile` call, paths are repo-relative, and a `Callout` needs a `FileLink`. No renderer draws it yet; the cockpit mod will.
+
+The only way to write one is `ui aside`, with the A2UI messages on stdin:
+
+```
+node $TOOLKIT_PATH/scripts/adlc.mjs ui aside --req <REQ id or REQ_PATH> --vault .adlc < messages.jsonl
+```
+
+`--req` must name a REQ folder inside the vault, and `ui aside` takes no `--catalog`: it always checks against the real catalog. Never write `ui/aside.json` or `ui/asides.jsonl` by hand. The command checks the note, then writes it to `<REQ_PATH>/ui/aside.json` (one A2UI `createSurface` message stamped with the gate it was written at, replacing any earlier one) and adds one line to `<REQ_PATH>/ui/asides.jsonl`, which `ui stats` counts. It refuses — one plain sentence, exit 1, nothing written — unless all of these hold:
+
+- **A gate is open.** The REQ's `.awaiting-approval` marker exists and has a `Phase:` line; that phase is the gate the aside belongs to.
+- **A person may be at it.** Not under `/autopilot` (`pipeline-state.json` → `mode: "ship"`) or `/sprint` (a `SPRINT-*.json` registry, in this checkout or the main one, lists the REQ as `running`). A `pipeline-state.json` or a registry that cannot be read also refuses: when it is not clear someone is watching, no aside.
+- **One surface, the right one.** The messages build exactly one surface, `aside:<REQ id>`, naming the catalog's own `catalogId`, and every message parses and folds cleanly.
+- **Only the note components.** Each component is one the catalog marks `adlc_modelAllowed: true` — today `Note`, `Callout`, `FileLink`, `KeyValue` and `DiagramBlock`. Gate options, the band and the other cockpit pieces are the hook's alone. Every prop must be one the component declares, with a value that fits its schema, and every child must exist; one component has id `root`.
+- **Small.** At most 12 components and 4096 bytes as written (the catalog's `adlc_budgets`).
+- **A warning points at the evidence.** A `Callout` must have a `FileLink` child naming where to look.
+- **It can only open files.** The only action allowed is a `functionCall` of `openFile`, so a note cannot answer the gate. Every `FileLink` path and `openFile` path is repo-relative — no leading `/` or `~`, no `..`, no `https:` or drive letter.
+
+To check a note before writing it, `ui validate --surface <file>` prints one line per problem (`<surface> · <component> · <rule> — <sentence>`); `ui validate` alone checks the catalog itself. `ui aside` never writes `pipeline-state.json` and writes no marker: it is not a gate and not an ask.
+
 ## Diagrams
 
 Text-first (invariant 6). Render a structural thing as compact text when it earns space — a DAG as `T1,T2 → T3,T4 → T5`. The full Mermaid stays in the artifact file, where it renders in Obsidian / GitHub / IDE preview. Don't add a dedicated "Diagrams: …" line — the file is already named in what's done.

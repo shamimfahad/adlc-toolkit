@@ -4,6 +4,19 @@ All notable changes to the ADLC toolkit. The toolkit version lives in `core/mani
 
 Labels used below: **[breaking]** needs action on update, **[protocol]** changes how a skill behaves, **[vault-format]** changes on-disk vault layout, **[tooling]** install/build only.
 
+## [Unreleased] — A2UI contract
+
+### `adlc.mjs ui` — check A2UI against the catalog, and the model's note at a gate **[protocol]** **[tooling]**
+
+The cockpit's next renderer will draw from A2UI (a JSON format for UI) described by `core/ui/adlc-catalog.v1.json`, but nothing could check a surface against that catalog, and the model had no checked way to add its own note to a gate.
+
+- **The catalog is locked as v1** (no draft mark). It decides which components a model may use, that an aside's surface is named `aside:<REQ id>`, and the size limits. Three aside rules are fixed in the script instead: the only action is an `openFile` call, file paths must be repo-relative, and a `Callout` needs a `FileLink`.
+- **`ui validate [--catalog <path>] [--surface <file>]`** checks the catalog itself, or folds A2UI messages (one JSON message or JSONL) into surfaces and checks each. One line per problem — `<surface> · <component> · <rule> — <sentence>` — then `PASS` or `FAIL (n problems)`. Exit 0 pass, 1 problems, 2 usage.
+- **`ui aside --req <id|path>`** is the one way to write an aside: a short note from the model, beside the gate's evidence, never instead of it. `--req` must name a REQ folder inside the vault; `--catalog` is taken only by `ui validate`, so an aside is always checked against the real catalog. Messages on stdin; written to `<REQ_PATH>/ui/aside.json` (one `createSurface` stamped with the gate) and logged to `ui/asides.jsonl`. It refuses, writing nothing, with no open marker, under `/autopilot` or `/sprint` (also when their state cannot be read), for any surface other than `aside:<REQ id>`, for hook-only components, over 12 components or 4096 bytes, for a `Callout` with no `FileLink`, and for any action but `openFile` on a repo-relative path. Rules: `core/GATE-PROTOCOL.md` → *The aside*.
+- **`ui stats [--json]`** counts aside writes and bytes per REQ and gate.
+- `core/VAULT-LAYOUT.md` names `ui/aside.json` and `ui/asides.jsonl` in the working set. Zero dependencies. Adapters regenerated.
+- **On update:** nothing to do. No renderer draws an aside yet, and no skill writes one; the command is ready for the mod that will.
+
 ## [1.15.0] — unreleased
 
 ### The story at every gate — read it before you decide (`adlc-flightdeck` v0.11.0) **[protocol]** **[tooling]**
