@@ -1,0 +1,10 @@
+{
+  "name": "a2ui-catalog-check",
+  "private": true,
+  "description": "Probe-only: validates core/ui/adlc-catalog.v1.json against the A2UI v1.0 catalog meta-schema. Not part of any shipped package.",
+  "type": "module",
+  "devDependencies": {
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1"
+  }
+}

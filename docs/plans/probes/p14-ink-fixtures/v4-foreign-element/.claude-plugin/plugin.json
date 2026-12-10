@@ -1,0 +1,7 @@
+{
+  "name": "p14-v4-foreign-element",
+  "version": "0.0.1",
+  "description": "P14 probe fixture: what the band does with a component it does not know (probe-only)",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

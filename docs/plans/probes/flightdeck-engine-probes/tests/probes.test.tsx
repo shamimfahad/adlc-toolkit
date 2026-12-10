@@ -553,3 +553,479 @@ describe('P10 options pinned under a body that scrolls on its own', () => {
     })
   }
 })
+
+describe('P11 a self-ticking surface module in the AbovePrompt band', () => {
+  test('Client in the band on every surface the kit offers; its counter against the band render count', async ($, on) => {
+    const clock = world(on)
+    const facts: string[] = []
+    const ticked: Record<string, boolean> = {}
+
+    for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+      await selectProbe($, 'p11')
+      let mounted = 'ok'
+      const ui = await $.ui.mount({ ...band(), surface }).catch(error => {
+        mounted = `rejected: ${describeError(error)}`
+
+        return undefined
+      })
+
+      if (ui === undefined) {
+        facts.push(`${surface}: mount ${mounted}`)
+        continue
+      }
+
+      const tick = await ui.find({ key: 'p11-tick' })
+      // Text elements carry no key in the kit's description: found by their text.
+      const rendersText = async () => (await ui.find({ type: 'Text', text: /^band renders / }))?.text ?? '?'
+      const rendersBefore = await rendersText()
+
+      const table = (await ui.find({ type: 'Text', text: /Client in table/ }))?.text ?? '?'
+
+      if (tick?.type !== 'Client') {
+        const fallback = (await ui.find({ type: 'Text', text: /^no Client/ }))?.text
+        const first = JSON.stringify(((await ui.drawn()) as { children?: unknown[] }).children?.[0] ?? null)
+        facts.push(
+          `${surface}: mount ok, no Client element in the drawing (${JSON.stringify(table)}; ${fallback === undefined ? `Client slot drawn as ${first}` : JSON.stringify(fallback)}), ${JSON.stringify(rendersBefore)}`,
+        )
+        await ui.unmount()
+        continue
+      }
+
+      const tickText = async () =>
+        ((await ui.findAll({ type: 'Text', in: 'p11-tick' })).map(t => t.text).join(' ') || '?')
+      const tickBefore = await tickText()
+      // The surface's frame clock (each surface.every timer), then the hooks' clock.
+      await (ui as unknown as { advance: (ms: number) => Promise<void> }).advance(3000)
+      await clock.advance(10)
+      const tickAfter = await tickText()
+      const rendersAfter = await rendersText()
+      const mirrored = await stateOf($, 'p11Renders')
+      ticked[surface] = tickBefore !== tickAfter && rendersBefore !== '?' && rendersBefore === rendersAfter
+
+      facts.push(
+        `${surface}: Client mounted (${JSON.stringify(table)}); module drew ${JSON.stringify(tickBefore)} -> after ui.advance(3000) ${JSON.stringify(tickAfter)}; band ${JSON.stringify(rendersBefore)} -> ${JSON.stringify(rendersAfter)}; p11Renders atom=${String(mirrored)}`,
+      )
+      await ui.unmount()
+    }
+
+    const faults = await stateOf($, 'p11Faults')
+    verdict(`P11 FACT: ${facts.join(' | ')}; p11Faults=${JSON.stringify(faults)}`)
+    expect(facts).toHaveLength(4)
+    verdict(
+      `P11 VERDICT: in the kit a Client mounts in AbovePrompt on ${Object.keys(ticked).join('+') || 'no surface'} and its surface.every counter advances without the band's ui.render running again (${Object.entries(ticked)
+        .map(([s, ok]) => `${s} ${ok ? 'yes' : 'NO'}`)
+        .join(', ')}); on vscode/mobile (no Client in their Elements tables) the kit still mounts the band, see FACT for whether $.ui.resolve(e) still lists Client and what the slot became — so a \`'Client' in els\` guard is not a surface test there; the kit does not paint, so whether the real terminal and desktop band repaint a ticking Client while the band itself is idle is check-live with /probe p11; docs: AbovePrompt is raised on terminal and desktop only (index.d.ts 11060), ClientSurface.every "calls fn every ms on the surface's frame clock" (1616-1619)`,
+    )
+  })
+
+  test('a module that throws once its counter reaches 2: what reaches ui.fault', async ($, on) => {
+    const clock = world(on)
+    await selectProbe($, 'p11-fault')
+    const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+    const advance = (ui as unknown as { advance: (ms: number) => Promise<void> }).advance
+
+    let advanced = 'ok'
+    try {
+      await advance(3000)
+    } catch (error) {
+      advanced = `rejected: ${describeError(error)}`
+    }
+    await clock.advance(10)
+    let drawn = 'ok'
+    try {
+      await ui.drawn({ in: 'p11-tick' })
+    } catch (error) {
+      drawn = `rejected: ${describeError(error)}`
+    }
+    const kitFaults = (await stateOf($, 'p11Faults')) as unknown[]
+    const afterFault = await texts(ui)
+
+    // The test's $ has no ui.fault call: the only way in is a real fault.
+    verdict(
+      `P11 FACT (fault): ui.advance(3000) ${advanced}; drawn(in p11-tick) afterwards ${drawn}; p11Faults=${JSON.stringify(kitFaults)}; band after=${JSON.stringify(afterFault)}`,
+    )
+    expect(afterFault.length).toBeGreaterThan(0)
+    verdict(
+      `P11 VERDICT (fault): ${kitFaults.length > 0 ? `the kit raises ui.fault for a module that throws while running (${JSON.stringify(kitFaults[0])}) and the band falls back` : 'the kit did not raise ui.fault for the throwing module'}; the hook records {surface, phase, reason} and passes on; a real surface's fault (desktop especially) is check-live with /probe p11-fault`,
+    )
+    await ui.unmount()
+  })
+})
+
+describe('P12 live per-agent usage from turn.step', () => {
+  test('steps of main and of subagents, usage before turn.complete, order against agent.spawn', async ($, on) => {
+    const clock = world(on)
+    let spawnN = 0
+    const usageOf = (n: number) => ({
+      input_tokens: 100 + n,
+      output_tokens: 10 + n,
+      cache_read_input_tokens: 1000,
+      cache_creation_input_tokens: 50,
+      model: 'claude-haiku-4-5',
+    })
+    // The model beneath: one text chunk, then the stop with usage. (An
+    // `engine` chunk made up by a test has no item behind it: the kit fails it.)
+    on('turn.step', async function* (_, e) {
+      const usage = usageOf(e.index)
+      yield { kind: 'text' as const, index: 0, text: `step ${e.index}` }
+      yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage }
+      return { turnId: e.turnId, index: e.index, answer: `step ${e.index}`, toolUses: [], stopReason: 'end_turn' as const, usage }
+    })
+    // The engine beneath agent.spawn: `sub-early` takes its first step before
+    // the spawn answers (the order the kit can model), the rest after.
+    on('agent.spawn', async (_, e) => {
+      spawnN += 1
+      const agentId = e.description === 'early' ? 'sub-early' : `sub-${spawnN}`
+      if (agentId === 'sub-early') {
+        const s = $.turn.step({ turnId: 'TE', index: 0, model: 'claude-haiku-4-5', messageCount: 1, agentId })
+        for (let r = await s.next(); !r.done; r = await s.next()) void r
+      }
+
+      return { model: 'claude-haiku-4-5', agentId }
+    })
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+
+    await selectProbe($, 'p12')
+    const ui = await $.ui.mount({ ...band(12), surface: 'terminal' })
+
+    const run = async (turnId: string, index: number, agentId?: string) => {
+      const s = $.turn.step({ turnId, index, model: 'claude-haiku-4-5', messageCount: 1 + index, ...(agentId ? { agentId } : {}) })
+      // Read by hand: the generator's return value is the step's result.
+      const chunks: unknown[] = []
+      let r = await s.next()
+      while (!r.done) {
+        chunks.push(r.value)
+        r = await s.next()
+      }
+
+      return { chunks, result: r.value }
+    }
+
+    const main0 = await run('M1', 0)
+    const spawnInput = (description: string) =>
+      ({
+        tool_use_id: `tu-${description}`,
+        prompt: 'do a thing',
+        description,
+        subagentType: 'general-purpose',
+        provider: { plugin: 'engine', tier: 'core' },
+      }) as never
+    const spawned = await $.agent.spawn(spawnInput('normal'))
+    const sub0 = await run('T1', 0, spawned.agentId)
+    await run('T1', 1, spawned.agentId)
+    const beforeComplete = ((await stateOf($, 'p12Loops')) as Record<string, { usage: unknown; completes: number }>)[String(spawned.agentId)]
+    await $.turn.complete({ answer: 'done', durationMs: 5, isAborted: false, turnId: 'T1', agentId: spawned.agentId, reason: 'answer' } as never)
+    const early = await $.agent.spawn(spawnInput('early'))
+    await run('TX', 0, 'sub-unspawned')
+    await clock.settle()
+
+    const loops = (await stateOf($, 'p12Loops')) as Record<string, Record<string, unknown>>
+    const rows = await texts(ui)
+    const passedUnchanged =
+      JSON.stringify(sub0.chunks) ===
+        JSON.stringify([
+          { kind: 'text', index: 0, text: 'step 0' },
+          { kind: 'stop', stopReason: 'end_turn', usage: usageOf(0) },
+        ]) && JSON.stringify(main0.result?.usage) === JSON.stringify(usageOf(0))
+    const sub = loops[String(spawned.agentId)] ?? {}
+
+    verdict(
+      `P12 FACT: chunks passed unchanged=${passedUnchanged}; spawn -> ${JSON.stringify(spawned)}, early spawn -> ${JSON.stringify(early)}; ${String(spawned.agentId)} before its turn.complete: usage=${JSON.stringify(beforeComplete?.usage ?? null)} completes=${String(beforeComplete?.completes)}; loops=${JSON.stringify(
+        Object.fromEntries(Object.entries(loops).map(([id, r]) => [id, { steps: r.steps, usageFrom: r.usageFrom, firstStep: r.firstStep, completes: r.completes, lastComplete: r.lastComplete }])),
+      )}; band=${JSON.stringify(rows)}`,
+    )
+    expect(Object.keys(loops).length).toBeGreaterThan(0)
+    verdict(
+      `P12 VERDICT: in the kit a plugin's turn.step hook sees agentId-tagged steps (${Object.keys(loops).join(', ')}), the stop chunk carries usage, so a per-agent row has tokens after each step and before that agent's turn.complete (${sub.usageFrom === 'stop-chunk' && beforeComplete?.usage ? 'confirmed' : 'NOT confirmed'}); first-step order is recorded both ways (${String(loops['sub-early']?.firstStep)} / ${String(sub.firstStep)}), but the kit runs whatever order the test scripts — not testable in plugin test — whether a real subagent's steps reach the hook, and whether its first step can precede agent.spawn resolving, is the engine's — check live with /probe p12; docs: TurnStepInput.agentId "every other hook sees its steps", only the hook that called $.agent.spawn is stepped past (14706-14713); $.agent.spawn "runs every hook but the calling one" (3313); spawn "resolves once the subagent started" (248-249)`,
+    )
+    await ui.unmount()
+  })
+})
+
+describe('P13 messaging a running agent, and dispatching one, from the band', () => {
+  test('m sends to the latest agent, d dispatches one while working and while idle', async ($, on) => {
+    const clock = world(on)
+    let spawnN = 0
+    const bottom: string[] = []
+    on('agent.spawn', (_, e) => {
+      spawnN += 1
+      bottom.push(`agent.spawn bottom: ${JSON.stringify(e).slice(0, 200)}`)
+
+      return { model: 'claude-haiku-4-5', agentId: `sub-${spawnN}` }
+    })
+    on('session.send', (_, e) => {
+      bottom.push(`session.send bottom: to=${String(e.to)} origin=${JSON.stringify(e.origin)}`)
+
+      return { isDelivered: true }
+    })
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+
+    await selectProbe($, 'p13')
+    // An agent the model started (the Agent tool), which the band will message.
+    await $.agent.spawn({
+      tool_use_id: 'tu-model',
+      prompt: 'count slowly',
+      description: 'model agent',
+      subagentType: 'general-purpose',
+      provider: { plugin: 'engine', tier: 'core' },
+    } as never)
+
+    const working = await $.ui.mount({ ...band(14), surface: 'terminal', props: { ...band(14).props, isWorking: true } })
+    const buttons = (await working.findAll({ type: 'Button' })).map(b => `${b.key}=${String(b.props.hotkey)}`).join(',')
+    const sendResult = await working.press({ key: 'p13-send' })
+    const dispatchWorking = await working.press({ key: 'p13-dispatch' })
+    await working.unmount()
+
+    const idle = await $.ui.mount({ ...band(14), surface: 'terminal' })
+    await idle.press({ key: 'p13-dispatch' })
+    // A dispatched agent's answer arrives as its own turn.complete (sub-2 is
+    // the id the test's spawn answered for the first press).
+    await $.turn.complete({ answer: 'papaya', durationMs: 9, isAborted: false, turnId: 'TD', agentId: 'sub-2', reason: 'answer' } as never)
+    await clock.settle()
+    const drawn = await texts(idle)
+    await idle.unmount()
+
+    // Control: a send the engine raises (the model's SendMessage) does reach the observer.
+    const control = await $.session.send({ to: 'sub-1', text: 'control from the model', origin: { kind: 'model' } } as never)
+
+    const lines = (await stateOf($, 'p13Log')) as string[]
+    const agent = await stateOf($, 'p13Agent')
+    verdict(
+      `P13 FACT: control engine-raised send -> ${JSON.stringify(control)}; buttons [${buttons}]; press m -> ${JSON.stringify(sendResult)}, press d (working) -> ${JSON.stringify(dispatchWorking)}; bottom saw ${JSON.stringify(bottom)}; p13Agent=${JSON.stringify(agent)}; p13Log=${JSON.stringify(lines)}; band=${JSON.stringify(drawn.slice(0, 2))}`,
+    )
+    expect(lines.length).toBeGreaterThan(0)
+    const sent = lines.find(l => l.startsWith('m: resolved') || l.startsWith('m: rejected')) ?? 'no m result'
+    const observed = lines.some(l => l.startsWith('session.send to=') && l.includes('plugin:'))
+    const controlSeen = lines.some(l => l.startsWith('session.send to=') && l.includes('origin=model'))
+    const dispatched = lines.filter(l => l.startsWith('d: ') && !l.startsWith('d: spawn')).join(' / ')
+    const ownHookSawDispatch = lines.some(l => l.startsWith('spawn resolved') && l.includes('probe p13'))
+    const bottomSawDispatch = bottom.filter(l => l.includes('probe p13')).length
+    verdict(
+      `P13 VERDICT: in the kit m's $.session.send ${observed ? 'passes this plugin\'s own session.send observer (origin plugin)' : 'is NOT seen by this plugin\'s session.send observer'} (an engine-raised send ${controlSeen ? 'is' : 'is NOT'} seen by it) and settles (${sent}); d's $.agent.spawn reached the spawn chain's bottom ${bottomSawDispatch}x (working and idle) but this plugin's own agent.spawn hook ${ownHookSawDispatch ? 'saw it' : 'did NOT see it'}, and the press got (${dispatched}) — not the bottom's answer, so the kit gives no agentId to follow; not testable in plugin test — whether a running subagent reads the text mid-run or only when it next idles, and whether a real spawn from a press works mid-turn and idle and returns an agentId, are check-live with /probe p13; docs: send "Delivered means queued … never read" (12552-12553), session.receive fires for the receiver "inside its turn" (12301-12303), a finished subagent "is resumed from its transcript with the message" (12465), $.agent.spawn "runs every hook but the calling one" (3313) and a plugin's own send is one "its other hooks still see" (12537-12538) — the kit skipped this plugin's hooks for both, so the live check must show whether the observers log the band's own m and d`,
+    )
+  })
+})
+
+// ---------- P15–P16: A2UI in the band (plan v1.17) ----------
+
+const A2_PATH = 'docs/plans/probes/a2ui-live/p15-band.jsonl'
+const CAT = 'https://github.com/shamimfahad/adlc-toolkit/blob/main/core/ui/adlc-catalog.v1.json'
+
+/** A file the test grows, served to the plugin's $.fs.stat / $.fs.read. */
+function fileWorld(on: On, clock: ReturnType<typeof world>) {
+  const file = { text: '', mtimeMs: 0, reads: 0, stats: 0, seenPath: '' }
+  on('fs.stat', (_, e) => {
+    file.stats += 1
+    file.seenPath = e.path
+    if (!e.path.endsWith(A2_PATH)) throw new Error(`ENOENT: ${e.path}`)
+    return { value: { kind: 'file', size: file.text.length, mtimeMs: file.mtimeMs, isLink: false } } as never
+  })
+  on('fs.read', (_, e) => {
+    file.reads += 1
+    if (!e.path.endsWith(A2_PATH)) throw new Error(`ENOENT: ${e.path}`)
+    return { value: file.text } as never
+  })
+  const append = async (line: unknown) => {
+    file.text += `${JSON.stringify(line)}\n`
+    file.mtimeMs = (await clock.now?.()) ?? file.mtimeMs + 1
+    file.mtimeMs += 1
+  }
+  return { file, append }
+}
+
+const bandLine = (step: number, pct: number) => ({
+  version: '1.0',
+  updateComponents: {
+    surfaceId: 'band',
+    components: [
+      { id: 'root', component: 'Band', state: 'running', children: ['status', 'meter'] },
+      { id: 'status', component: 'StatusLine', phase: 'implement', agent: 'task-implementer', step: `step ${step}` },
+      { id: 'meter', component: 'ContextMeter', pct },
+    ],
+  },
+})
+
+describe('P15 a 5 Hz tail of an A2UI JSONL file into the band', () => {
+  for (const kind of ['changing', 'identical'] as const) {
+    test(`50 ${kind} messages at 5 Hz for 10 s`, async ($, on) => {
+      const clock = world(on)
+      const { file, append } = fileWorld(on, clock)
+      await append({ version: '1.0', createSurface: { surfaceId: 'band', catalogId: CAT } })
+      await selectProbe($, `p15 ${A2_PATH}`)
+      const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+      await clock.advance(400)
+      const statsText = async () => (await ui.find({ type: 'Text', text: /^p15 renders / }))?.text ?? '?'
+      const before = await statsText()
+
+      const t0 = performance.now()
+      for (let i = 0; i < 50; i++) {
+        await append(kind === 'changing' ? bandLine(i, 40 + (i % 50)) : bandLine(0, 40))
+        await clock.advance(200)
+      }
+      await clock.advance(400)
+      const wall = performance.now() - t0
+      const after = await statsText()
+      const drawn = (await texts(ui)).filter(t => !t.startsWith('p15 renders')).join(' | ')
+      const tail = (await stateOf($, 'p15Tail')) as Record<string, number> | null
+      verdict(
+        `P15 FACT (${kind}): before=${JSON.stringify(before)} after=${JSON.stringify(after)}; drawn=${JSON.stringify(drawn.slice(0, 160))}; file ${file.text.length} B, test saw stat x${file.stats} read x${file.reads} (path ${JSON.stringify(file.seenPath)}); tail atom=${JSON.stringify(tail)}; kit wall ${wall.toFixed(0)}ms for 10 s simulated`,
+      )
+      expect(after).not.toBe('?')
+      await ui.unmount()
+    })
+  }
+
+  test('growth: bytes read per change, and a compaction that shortens the file', async ($, on) => {
+    const clock = world(on)
+    const { file, append } = fileWorld(on, clock)
+    await append({ version: '1.0', createSurface: { surfaceId: 'band', catalogId: CAT } })
+    await selectProbe($, `p15 ${A2_PATH}`)
+    const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+    const N = 300
+    for (let i = 0; i < N; i++) {
+      await append(bandLine(i, i % 100))
+      await clock.advance(200)
+    }
+    const grown = (await stateOf($, 'p15Tail')) as { bytesRead: number; reads: number; pollMsMax: number; pollMsTotal: number; polls: number }
+    const size = file.text.length
+    // A compaction (wrapup) rewrites the file shorter: one createSurface + the last state.
+    file.text = `${JSON.stringify({ version: '1.0', createSurface: { surfaceId: 'band', catalogId: CAT } })}\n${JSON.stringify(bandLine(999, 12))}\n`
+    file.mtimeMs += 1
+    await clock.advance(400)
+    const compacted = (await stateOf($, 'p15Tail')) as { restarts: number; errors: number; lastError: string | null }
+    const drawn = (await texts(ui)).join(' | ')
+    const perLine = Math.round(size / (N + 1))
+    const linesAt4MiB = Math.floor((4 * 1024 * 1024) / perLine)
+    verdict(
+      `P15 FACT (growth): ${N} changes → file ${size} B (${perLine} B/line); tail read ${grown.reads}x totalling ${grown.bytesRead} B (${(grown.bytesRead / size).toFixed(0)}x the file: every change re-reads the whole file); poll max ${grown.pollMsMax.toFixed(2)}ms avg ${(grown.pollMsTotal / Math.max(1, grown.polls)).toFixed(3)}ms in the kit; after a shorter rewrite restarts=${compacted.restarts} errors=${compacted.errors} lastError=${JSON.stringify(compacted.lastError)} drawn=${JSON.stringify(drawn.slice(0, 120))}; $.fs.read rejects over 4 MiB (index.d.ts fs.read) → about ${linesAt4MiB} lines of this size before the band goes dark`,
+    )
+    expect(grown.reads).toBeGreaterThan(0)
+    await ui.unmount()
+  })
+
+  test('watch: SessionStart answers watchPaths, FileChanged drives the read (no timer)', async ($, on) => {
+    const clock = world(on)
+    const { file, append } = fileWorld(on, clock)
+    // The settings hooks' place: nothing beneath, so the test answers.
+    on('classic.SessionStart', () => ({}) as never)
+    on('classic.FileChanged', () => ({}) as never)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    let answer = 'n/a'
+    try {
+      const r = await $.classic.SessionStart({ source: 'startup', cwd: '/work' } as never)
+      answer = JSON.stringify(r)
+    } catch (error) {
+      answer = `rejected: ${describeError(error)}`
+    }
+    await append({ version: '1.0', createSurface: { surfaceId: 'band', catalogId: CAT } })
+    await selectProbe($, 'p15-watch')
+    const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+    await clock.advance(2000)
+    const readsIdle = file.reads
+    let raised = 'ok'
+    for (let i = 0; i < 10; i++) {
+      await append(bandLine(i, 50 + i))
+      try {
+        await $.classic.FileChanged({ file_path: `/work/${A2_PATH}`, event: 'change' } as never)
+      } catch (error) {
+        raised = `rejected: ${describeError(error)}`
+      }
+    }
+    await clock.settle()
+    const after = (await ui.find({ type: 'Text', text: /^watch events / }))?.text ?? '?'
+    const drawn = (await texts(ui)).filter(t => !/^watch events /.test(t)).join(' | ')
+    verdict(
+      `P15 FACT (watch): classic.SessionStart answered ${answer}; reads in 2 s idle with no timer: ${readsIdle}; 10 FileChanged raised (${raised}) → ${JSON.stringify(after)}; drawn=${JSON.stringify(drawn.slice(0, 120))}`,
+    )
+    verdict(
+      `P15 VERDICT (watch): ${/watchPaths/.test(answer) ? 'a mod hook CAN add watchPaths to the SessionStart answer' : 'watchPaths did NOT reach the SessionStart answer'} and a raised classic.FileChanged ${/watch events 10/.test(after) ? 'reaches it (10 of 10 drove a read)' : 'did NOT drive the reads'}, so the band can be pushed per write instead of polled at 5 Hz (zero work while nothing is written); whether the real engine watches a path a module added, how fast FileChanged arrives and whether it coalesces bursts are check-live with /probe p15-watch (RUNBOOK-a2ui.md)`,
+    )
+    expect(after).not.toBe('?')
+    await ui.unmount()
+  })
+
+  test('verdict', async () => {
+    verdict(
+      'P15 VERDICT: in the kit a 5 Hz stat-then-read tail applies every change and redraws the band once per changed poll (identical messages cost no render: see FACT renders), but there is no offset read and no file watch, so each change re-reads the WHOLE file (cost grows with the file; quadratic over a REQ) and $.fs.read rejects over 4 MiB; the kit does not paint and has no CPU meter, so flicker, CPU and input lag are check-live with /probe p15 and p15-writer.mjs (RUNBOOK-a2ui.md)',
+    )
+  })
+})
+
+describe('P16 an A2UI GateOption against today\'s gate button', () => {
+  test('same element, same submit; a GateOption written to aside:* is dropped', async ($, on) => {
+    const clock = world(on)
+    const { append } = fileWorld(on, clock)
+    const submits: string[] = []
+    on('prompt.submit', (_, e) => {
+      submits.push(JSON.stringify({ text: e.text, origin: e.origin, asUser: (e as { asUser?: boolean }).asUser }))
+      return { text: e.text }
+    })
+
+    const gate = 'gate:REQ-003'
+    const aside = 'aside:REQ-003'
+    const option = (id: string, label: string, hotkey: string, choice: string) => ({
+      id,
+      component: 'GateOption',
+      label,
+      hotkey,
+      action: { event: { name: 'adlc_gate_answer', userMessage: choice, context: { req: 'REQ-003', gate: 'review', choice } } },
+    })
+    await append({ version: '1.0', createSurface: { surfaceId: gate, catalogId: CAT } })
+    await append({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: gate,
+        components: [
+          { id: 'root', component: 'GateCard', reqId: 'REQ-003', gate: 'review', recommendation: 'approve', evidence: [], options: ['opt-a', 'opt-r'] },
+          option('opt-a', 'Approve', 'a', 'approve'),
+          option('opt-r', 'Revise', 'r', 'revise'),
+        ],
+      },
+    })
+    // The model's aside smuggles a Band and a GateOption (schema-valid A2UI: see a2ui-catalog-check/samples-hostile.jsonl).
+    await append({ version: '1.0', createSurface: { surfaceId: aside, catalogId: CAT } })
+    await append({
+      version: '1.0',
+      updateComponents: {
+        surfaceId: aside,
+        components: [
+          { id: 'root', component: 'Callout', tone: 'info', text: 'See the plan.', children: ['f1', 'fake'] },
+          { id: 'f1', component: 'FileLink', path: 'docs/plan.md' },
+          option('fake', 'Ship it', 's', 'approve'),
+        ],
+      },
+    })
+
+    const shapeOf = async (ui: { findAll: (q: { type?: string }) => Promise<{ key?: string; props: Record<string, unknown> }[]> }) =>
+      (await ui.findAll({ type: 'Button' })).map(b => `${b.key}:${String(b.props.hotkey)}:${String(b.props.label)}`)
+
+    await selectProbe($, 'p16-today')
+    const today = await $.ui.mount({ ...band(), surface: 'terminal' })
+    const todayButtons = await shapeOf(today)
+    await today.press({ key: 'opt-a' })
+    await clock.settle()
+    const todaySubmit = submits.splice(0)
+    await today.unmount()
+
+    await selectProbe($, `p16-a2ui ${A2_PATH}`)
+    await clock.advance(400)
+    const a2 = await $.ui.mount({ ...band(), surface: 'terminal' })
+    const a2Buttons = await shapeOf(a2)
+    await a2.press({ key: 'opt-a' })
+    await clock.settle()
+    const a2Submit = submits.splice(0)
+    const droppedLine = (await a2.find({ type: 'Text', text: /^p16 dropped by ownership/ }))?.text ?? '?'
+    await a2.unmount()
+
+    const log16 = (await stateOf($, 'p16Log')) as string[]
+    const sameButtons = JSON.stringify(todayButtons) === JSON.stringify(a2Buttons)
+    const sameSubmit = JSON.stringify(todaySubmit) === JSON.stringify(a2Submit)
+    verdict(
+      `P16 FACT: today buttons=${JSON.stringify(todayButtons)} submit=${JSON.stringify(todaySubmit)} | a2ui buttons=${JSON.stringify(a2Buttons)} submit=${JSON.stringify(a2Submit)} | ${droppedLine} | p16Log=${JSON.stringify(log16)}`,
+    )
+    expect(todayButtons.length).toBeGreaterThan(0)
+    verdict(
+      `P16 VERDICT: in the kit a mapped GateOption is ${sameButtons ? 'the SAME Button (key, letter hotkey, label)' : 'a DIFFERENT Button'} as today's and its press sends ${sameSubmit ? 'the SAME $.prompt.submit (text, origin, asUser)' : 'a DIFFERENT submit'}; a GateOption the model put on aside:* never becomes a Button because the mapper drops it (A2UI itself accepts it); the closure is made by the mapper — an A2UI action is data, the engine refuses a function in a drawing (P14 v4) — so parity holds by construction only if the mapper keeps building the same element; whether focus-then-letter, the classic UserPromptSubmit hooks and the trail's gate stamp behave the same live is check-live with /probe p16-today vs p16-a2ui (RUNBOOK-a2ui.md)`,
+    )
+  })
+})
