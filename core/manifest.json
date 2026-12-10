@@ -14,7 +14,7 @@
     "monthFormat": "YYYY-MM",
     "maxDepth": 4,
     "idPattern": "(?:REQ|BUG)-(?:[a-z][a-z0-9]{0,7}-)?\\d+",
-    "$idPatternComment": "Every work-item ID scheme (sequential REQ-042, prefixed REQ-sf-042, ticket REQ-842, BUG-…). Copies live in adlc-trail.mjs, scripts/vault-gen.mjs and the flightdeck mod's model.ts; grammar and drift check in core/VAULT-LAYOUT.md → Work-item IDs.",
+    "$idPatternComment": "Every work-item ID scheme (sequential REQ-042, prefixed REQ-sf-042, ticket REQ-842, BUG-…). Copies live in adlc-trail.mjs, scripts/vault-gen.mjs, scripts/adlc-ui.mjs and the flightdeck mod's model.ts; grammar in core/VAULT-LAYOUT.md → Work-item IDs; tests/hooks/work-id-parity.test.mjs fails when a copy drifts.",
     "record": "<REQ_PATH>.md",
     "$recordComment": "1.9.0: one committed record file beside each work folder; the folder itself is the local working set (gitignored). Grammar in core/VAULT-LAYOUT.md → record(ID)."
   },

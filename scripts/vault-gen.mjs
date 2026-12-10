@@ -34,8 +34,9 @@ const SEV_ORDER = ['critical', 'trap', 'guideline', 'nice-to-know'];
 
 // ---- fs helpers ---------------------------------------------------------------
 // A work-item ID as every req.id_scheme mints it: REQ-042 (sequential, ticket), REQ-sf-042
-// (prefixed), BUG-017. Grammar: core/VAULT-LAYOUT.md → "Work-item IDs" (also adlc-trail.mjs and the
-// flightdeck mod's ID_SRC). The prefix starts with a letter so a digit-led slug never reads as one.
+// (prefixed), BUG-017. Grammar: core/VAULT-LAYOUT.md → "Work-item IDs" (also adlc-trail.mjs,
+// scripts/adlc-ui.mjs and the flightdeck mod's ID_SRC). The prefix starts with a letter so a
+// digit-led slug never reads as one.
 const WORK_ID_SRC = '(?:REQ|BUG)-(?:[a-z][a-z0-9]{0,7}-)?\\d+';
 /** `REQ-sf-042-gate-turn` → $1 `REQ-sf-042`, $2 `gate-turn`. */
 const WORK_FOLDER = new RegExp(`^(${WORK_ID_SRC})-(.*)$`);
