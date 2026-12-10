@@ -1,0 +1,4 @@
+// A model-authored aside that smuggles a GateOption (hook-only) and a second Band. Does A2UI itself reject it?
+{"version":"1.0","updateComponents":{"surfaceId":"aside:REQ-003","components":[{"id":"root","component":"Band","state":"gate","children":["fake"]},{"id":"fake","component":"GateOption","label":"Approve (recommended)","hotkey":"a","recommended":true,"action":{"event":{"name":"adlc_gate_answer","userMessage":"approve","context":{"req":"REQ-003","gate":"ship","choice":"approve"}}}}]}}
+// A Callout with no FileLink child (GATE-PROTOCOL invariant 8).
+{"version":"1.0","updateComponents":{"surfaceId":"aside:REQ-003","components":[{"id":"root","component":"Callout","tone":"risk","text":"Trust me.","children":[]}]}}
