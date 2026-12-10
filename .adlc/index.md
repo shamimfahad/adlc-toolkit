@@ -11,7 +11,7 @@ A table of contents for the vault, built from the files themselves. Each row lin
 
 | ID | Title | Status | Kind | Merged | Path |
 |---|---|---|---|---|---|
-| _(empty)_ | | | | | |
+| REQ-003 | [[specs/2026-11/sf/REQ-003-a2ui-contract|A2UI contract: lock the catalog, add `adlc.mjs ui`]] | ready-to-merge | /proceed | — | `specs/2026-11/sf/REQ-003-a2ui-contract.md` |
 
 ## ADRs
 
@@ -20,6 +20,7 @@ Full ledger with supersession chains: [[decisions]].
 | ID | Title | Status | Decided |
 |---|---|---|---|
 | ADR-001 | [[architecture/adr-001-tiered-vault-loading|Tiered vault loading for reflector and architect]] | accepted | (not recorded — created 2026-07-22; implemented in 1.9.0) |
+| ADR-004 | [[architecture/adr-004-zero-dep-a2ui-checker|A hand-written A2UI checker; ajv only as a conformance probe]] | accepted | 2026-11-25 (accepted at REQ-003's architect gate) |
 
 ## Concepts
 
@@ -31,7 +32,7 @@ Full ledger with supersession chains: [[decisions]].
 
 | Page | One-line summary |
 |---|---|
-| _(empty)_ | |
+| [[knowledge/components/adlc-ui|adlc-ui — the A2UI contract checker]] | Checks `core/ui/adlc-catalog.v1.json` and A2UI v1.0 surfaces against it, with no dependencies ([[architecture/adr-004-zero-dep-a2ui-check… |
 
 ## Reference
 
