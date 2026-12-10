@@ -12,8 +12,9 @@ Checks `core/ui/adlc-catalog.v1.json` and A2UI v1.0 surfaces against it, with no
 - `ui aside --req <id|path>` writes the model's note as `<REQ>/ui/aside.json`: one `createSurface` message, stamped `adlc_gate`. It also appends a line to `ui/asides.jsonl`. It writes only to a live REQ folder at an open gate, never under `/autopilot` or `/sprint`, and refuses everything else, writing nothing.
 - `ui stats [--json]` reports aside writes and bytes per REQ and gate, for REQs still on disk.
 
-**Rule sources.** The catalog sets ownership (the `aside:` prefix from `adlc_ownership.model`, and which components the model may use) and the budgets (12 components, 4096 bytes). Three aside rules are fixed in code: the only action allowed is `openFile`; paths must be repo-relative, with no `%`, control or format characters; and a Callout needs a FileLink. The renderer (mod 0.13.0) must mirror those three rules.
+**Rule sources.** The catalog sets ownership (the `aside:` prefix from `adlc_ownership.model`, and which components the model may use) and the budgets (12 components, 4096 bytes). Three aside rules are fixed in code: the only action allowed is `openFile`; paths must be repo-relative, with no `%`, control or format characters; and a Callout needs a FileLink. The renderer (mod 0.12.0, [[knowledge/components/flightdeck-renderer]]) mirrors them in `hooks/aside.ts`, stricter on paths (no backticks), and `tests/hooks/flightdeck-aside-parity.test.mjs` holds the copies together.
 
 ## Touched by
 
 - REQ-003 — created
+- REQ-004 — the mod's copy of the aside rules; every built surface checked with `checkSurface` in the hook suite
