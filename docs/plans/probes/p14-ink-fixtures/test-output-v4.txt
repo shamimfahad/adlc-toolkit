@@ -1,0 +1,20 @@
+P14 FACT (control): mounted; drawn={"type":"Box","props":{"flexDirection":"column"},"children":[{"type":"Text","children":["p14 control drew (fnCalls ","0",")"],"part":{"plugin":"p14-v4-foreign-element"}},{"type":"Text","props":{},"children":["ENGINE-OWN-BAND"],"part":{"plugin":"test"}}]}
+P14 FACT (h-fn): mounted; drawn={"type":"Text","props":{},"children":["ENGINE-OWN-BAND"],"part":{"plugin":"test"}}
+P14 FACT (react-obj): mounted; drawn={"type":"Text","props":{},"children":["ENGINE-OWN-BAND"],"part":{"plugin":"test"}}
+P14 FACT (bad-prop): mounted; drawn={"type":"Text","props":{},"children":["ENGINE-OWN-BAND"],"part":{"plugin":"test"}}
+
+tests/p14.test.tsx:
+(pass) P14 foreign elements in the AbovePrompt band > attempt control [16.80ms]
+(pass) P14 foreign elements in the AbovePrompt band > attempt h-fn [9.70ms]
+(fail) P14 foreign elements in the AbovePrompt band > attempt react-obj (FAILS BY DESIGN: the failure text is the engine refusing the hook) [8.42ms]
+  p14-v4-foreign-element: returned a drawing with a function where plain data goes; a closure rides only in an element's onPress or onEvent
+  
+  in p14-v4-foreign-element's ui.render hook
+  
+  the engine reported:
+    p14-v4-foreign-element's ui.render hook was skipped: p14-v4-foreign-element: returned a drawing with a function where plain data goes; a closure rides only in an element's onPress or onEvent
+(pass) P14 foreign elements in the AbovePrompt band > attempt bad-prop [8.28ms]
+
+ 3 pass
+ 1 fail
+Ran 4 tests across 1 file. [0.13s]

@@ -91,7 +91,7 @@ It creates `.adlc/`, scans existing docs (README, ARCHITECTURE, CONTRIBUTING, li
 /spec      → approve → /architect → approve → /implement → approve → /review → approve → /wrapup → approve
 ```
 
-Or run the whole thing with `/proceed`. Each gate pauses for your approval. When the work is more than one REQ — a new product, a large feature, a PRD or an estimate to turn into work — start with `/roadmap` instead: it writes a dependency roadmap and one draft spec per REQ under `.adlc/plan/`, and `/spec pl-012` starts any of them ([planning guide](planning.md)). For bugs, use `/bugfix`; for a small change, `/task` runs a slim two-gate pipeline that still records a REQ (and escalates to `/proceed` if it turns out large).
+Or run the whole thing with `/proceed`. Each gate pauses for your approval. When the work is more than one REQ — a new product, a large feature, a PRD or an estimate to turn into work — start with `/roadmap` instead: it writes a dependency roadmap and one draft spec per REQ under `.adlc/plan/`, and `/spec pl-012` starts any of them ([planning guide](planning.md)). For bugs, use `/bugfix`; for a small change, `/task` runs a slim two-gate pipeline that still records a REQ (and escalates to `/proceed` if it turns out large). Every gate opens with the story so far (`debrief.md`, written by the phase skill as a report to your senior — what changed, how, what was checked, with a pointer on every claim and a table or a small diagram where the change has a shape); the cockpit draws it above the options so you read before you decide. The gates before ship tell it to your lead; at ship it asks once who it is for and what you want to be able to answer. Run `/debrief` yourself at any time to rewrite it.
 
 ## Changing settings
 

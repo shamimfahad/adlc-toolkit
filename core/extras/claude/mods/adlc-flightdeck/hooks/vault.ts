@@ -2,7 +2,7 @@
 // notes, and the map from a phase to the files and sections that belong to it. No `$`,
 // no state; everything here is unit-tested.
 import type { FlightGateAsk, FlightItem, FlightOption, FlightReq, FlightStripEntry } from '../types'
-import { BUG_PHASES, ID_SRC, REQ_PHASES, idOf, type PipelineState } from './model'
+import { BUG_PHASES, ID_SRC, REQ_PHASES, idOf, isGateRound, type PipelineState } from './model'
 
 /** Every name a phase goes by in hot.md events, gate names and notes — skills are not uniform. */
 const ALIASES: Record<'req' | 'bug', string[][]> = {
@@ -400,7 +400,7 @@ export function inFlight(reqs: readonly FlightReq[]): FlightReq[] {
 /**
  * One row of the narrow list home: the gate state, the last round's decision and how many
  * rounds, findings that need a call at review, the viewed count at implement and review,
- * whether the predict (architect) or summary (ship) ask was answered, and the wait.
+ * whether the predict (architect) or summary (ship) ask was answered (predict: or `unsure`), and the wait.
  */
 export function phaseLine(c: {
   n: number
@@ -412,14 +412,15 @@ export function phaseLine(c: {
   waiting?: string | null
 }): string {
   const parts: string[] = []
-  const gates = c.rounds.filter(r => r.decision !== 'predict' && r.decision !== 'summary')
+  const gates = c.rounds.filter(isGateRound) // asks are not gate rounds
   const last = gates[gates.length - 1]
   if (c.n === 4 && c.findings) parts.push(`${c.findings} finding${c.findings > 1 ? 's' : ''}`)
   if (c.n === 4 && c.needCall) parts.push(`${c.needCall} need${c.needCall > 1 ? '' : 's'} a call`)
   if (last && c.state !== 'gate') parts.push(`${last.decision} · ${gates.length} round${gates.length > 1 ? 's' : ''}`)
   else if (last) parts.push(`last: ${last.decision}`)
   const ask = c.n === 2 ? c.rounds.find(r => r.decision === 'predict') : c.n === 5 ? c.rounds.find(r => r.decision === 'summary') : undefined
-  if (ask) parts.push(`${c.n === 2 ? 'predict' : 'summary'} ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : 'answered'}`)
+  // 1.15: `unsure` ("not sure — I can't guess yet") is kept apart from a skip, so stats can tell the two apart.
+  if (ask) parts.push(`${c.n === 2 ? 'predict' : 'summary'} ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : c.n === 2 && /^unsure\b/i.test(ask.note) ? 'unsure' : 'answered'}`)
   if ((c.n === 3 || c.n === 4) && c.viewed && c.viewed.m > 0) parts.push(`viewed ${c.viewed.n}/${c.viewed.m}`)
   if (c.state === 'gate' && c.waiting) parts.push(`waiting ${c.waiting}`)
   if (!parts.length) parts.push(c.state === 'todo' ? '' : c.state === 'now' ? 'in progress' : c.state === 'gate' ? 'at the gate' : 'cleared')

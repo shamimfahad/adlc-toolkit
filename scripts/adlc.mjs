@@ -802,9 +802,12 @@ function usage() {
   log(`  node scripts/adlc.mjs index   [--vault <dir>] [--check]   rebuild <vault>/index.md + decisions.md from records, ADRs, knowledge pages`);
   log(`  node scripts/adlc.mjs rules   [--vault <dir>] [--check]   generate <repo>/.claude/rules/adlc-*.md from <vault>/context/conventions-paths.md`);
   log(`  node scripts/adlc.mjs settings --repo <path> [--dry-run] [--no-statusline]   wire the Claude extras (hooks, statusline) into <repo>/.claude/settings.local.json — this repo, this developer only`);
-  log(`  node scripts/adlc.mjs trail gate|findings|show --req <id> …   record a gate answer / findings verdicts into the REQ's pipeline-state.json (1.10; the skills call this)`);
+  log(`  node scripts/adlc.mjs trail gate|findings|reader|stats|show --req <id> …   record a gate answer / findings verdicts into the REQ's pipeline-state.json, or read the debrief's reader and the trail stats (1.10; the skills call this)`);
   log(`  node scripts/adlc.mjs pack-chat [--out=<dir>] [--check]   pack the chat-home copy of /roadmap (one SKILL.md) from core/skills/roadmap/ into dist/chat/`);
   log(`  node scripts/adlc.mjs settings --global                                     the same into ~/.claude/settings.json — every session on this machine (opt-in)`);
+  log(`  node scripts/adlc.mjs ui validate [--catalog <path>] [--surface <file>]   check the A2UI catalog, or folded surfaces against it`);
+  log(`  node scripts/adlc.mjs ui aside --req <id|path> [--vault <dir>] < messages   write the model's note beside an open gate (<REQ>/ui/aside.json)`);
+  log(`  node scripts/adlc.mjs ui stats [--json] [--vault <dir>]                 count aside writes per REQ and gate`);
 }
 
 switch (SUB) {
@@ -830,6 +833,14 @@ switch (SUB) {
       execFileSync(process.execPath, [join(__dirname, '..', 'core', 'extras', 'claude', 'hooks', 'adlc-trail.mjs'), ...process.argv.slice(3)], { stdio: 'inherit' });
     } catch (e) {
       process.exit(e.status ?? 1);
+    }
+    break;
+  }
+  case 'ui': {
+    try {
+      execFileSync(process.execPath, [join(__dirname, 'adlc-ui.mjs'), ...process.argv.slice(3)], { stdio: 'inherit' });
+    } catch (e) {
+      process.exit(e.status ?? 1); // validate reports problems with exit 1, usage errors with 2; pass both through
     }
     break;
   }

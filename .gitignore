@@ -28,3 +28,9 @@ dist/
 .adlc/sprints/**/*.json
 .adlc/plan/.awaiting-approval
 .adlc/ui-auth.env
+
+# macOS Finder metadata
+.DS_Store
+
+# Backup written by `adlc.mjs settings` before it rewires settings.local.json
+.claude/settings.local.json.adlc-backup

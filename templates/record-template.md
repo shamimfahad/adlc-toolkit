@@ -1,6 +1,6 @@
 # {{REQ_ID}} — {{TITLE}}
 
-> **File:** `<REQ_PATH>.md` — the folder note beside `<REQ_PATH>/` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; partitioned vaults keep the same tail). Written once by `/wrapup` step 3b (or `/task` wrapup-lite, `/bugfix` Phase 5). **Budget 6KB** — the budget hook refuses more. Never edited after that, except the append-only `## Later` section. Links out are by ID; nothing links into the working set, which is local and may be gone.
+> **File:** `<REQ_PATH>.md` — the folder note beside `<REQ_PATH>/` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; partitioned vaults keep the same tail). Written once by `/wrapup` step 3b (or `/task` wrapup-lite, `/bugfix` Phase 5). **Budget 8KB** — the budget hook refuses more; when near it, trim `## Design as built` to its diagram and table first, then `## Story`. Edited afterwards only by `/wrapup` step 7c (`## Goal`, `## Story`), the ship gate's `approve` (the phase-5 `## Trail` line), `merged` (Status and date), and the append-only `## Later` section. Links out are by ID; nothing links into the working set, which is local and may be gone.
 
 | Field | Value |
 |---|---|
@@ -35,6 +35,31 @@ Two to four sentences on the approach — where the code lives, which pattern it
 | `src/store/` | `payments.ts` | new |
 | docs | `README.md` §Retries | updated |
 
+## Design as built
+
+What was actually built, beside the plan the gates approved (`/wrapup` step 1b; `architecture.md` in the working set keeps the plan and its `## Blast radius` untouched). The diagram as built — redrawn only when a component was added or removed — then the deviations from the plan. A build that matched gets one row: `as planned | — | —`. `/task` and `/bugfix` records leave this section out.
+
+```mermaid
+flowchart LR
+  C[PaymentsController] --> G[Gateway]
+  G --> R[RetryPolicy]
+  R --> P[card provider]
+  G --> K[IdempotencyKeys]
+```
+
+| Planned → built | Decided at | Why |
+|---|---|---|
+| key store in `payments/` → in `payments/gateway/` | TASK-002 | payments keeps its stores there |
+| — → `FakeProvider` test helper | TASK-004 | the retry tests needed a provider that fails on demand |
+
+## Story
+
+From the ship story (`debrief.md`, `/wrapup` step 7c), so the account of the work reaches the repo when the working set is gone. `/task` and `/bugfix` records leave this section out.
+
+**Say it to your lead.** "I made payment calls retry with backoff, so a network blip no longer fails checkout. It's one policy in the gateway, and every attempt carries a key, so a retry can't charge twice. The tests and four reviewers passed it; the one thing to watch is that the retry cap sits in config."
+
+**What to watch.** The retry cap lives in config, so it can be raised without a code review (`appsettings.json:22`). M1, the second copy of the backoff helper, was accepted; it goes away with the queue rewrite.
+
 ## Decisions
 
 One line each. ADRs by ID; gate decisions in plain words.
@@ -68,11 +93,13 @@ Open items that outlive the REQ. Each names an owner or "unassigned".
 
 ## Trail
 
-What the pipeline recorded while it ran (`pipeline-state.phases`, 1.10). One line per phase; then the findings decisions. A `predict` round (what you expected before the design) and a `summary` round (your own account at ship) are quoted in full. Nothing here links into the working set.
+What the pipeline recorded while it ran (`pipeline-state.phases`, 1.10). One line per phase — phases 1–4 at step 3b, the ship line added at the ship gate's `approve` — then the findings decisions. Asks are never rounds: the `predict` (what you expected before the design), `summary` (your own account at ship) and `debrief` (who the story is for) rounds go in their own `asks:` clause on the line of the phase they were recorded in, each note quoted in full (`"skip"` when skipped, `"unsure"` when you couldn't guess yet). Nothing here links into the working set.
 
-- 1 spec · 1 round (approve) · 1 agent · 6m
+- 1 spec · 1 round (approve · via pane) · 1 agent · 6m
+- 2 architect · 1 round (approve · via pane) · asks: predict "retry.ts and the gateway, as middleware" · 2 agents · 9m
 - 3 implement · 2 rounds (revise · typed → approve · viewed 4/7 · via pane) · 6 agents · 14m — "keep the 3-retry default but make it config"
 - 4 review · 1 round (fix-all · typed · 1 compaction) · 4 agents · 22m
+- 5 ship · 1 round (approve · via pane) · asks: summary "I made retries back off; checked the retry tests" · debrief "lead · why retry in the gateway" · 3 agents · 11m
 
 | ID | Severity | Decision | Reason |
 |---|---|---|---|

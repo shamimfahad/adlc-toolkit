@@ -66,6 +66,8 @@ export type FlightSub =
   | { kind: 'lane'; id: string }
   | { kind: 'diff'; path: string }
   | { kind: 'mermaid'; n: number }
+// 0.11.0: no `debrief` sub-view — the story is the gate page's body (register.tsx phasePage). A view 0.10.0 stored
+// with `sub.kind === 'debrief'` matches no branch of the router and falls through to the phase page.
 
 export type FlightView = {
   req: string | null
@@ -75,6 +77,12 @@ export type FlightView = {
   home?: boolean
   /** History: the row whose first or last state is unfolded. */
   hist?: { id: string; which: 'first' | 'last' } | null
+  /**
+   * The gate page's unfolds (0.11.0): the story sections and evidence blocks (`block:FILES`) the reader opened,
+   * oldest first, for the story `key` (`<req>:<gate>`). A different key reads as none — a new story starts folded
+   * to fit. The draw folds the rest to fit the band (model.ts fitStory); only these are state.
+   */
+  story?: { key: string; open: string[] }
 }
 
 /** One row of the History tab: a folder in flight, a kept folder, or a record of finished work. */
@@ -107,6 +115,8 @@ export type FlightSettings = {
   compact: 'button' | 'suggest' | 'never'
   /** Context-window percent from which `suggest` highlights the compact buttons. */
   compactAt: number
+  /** An approve answer at a gate compacts first: never, on every approve, or only once the context is past `compactAt`. `compact: 'never'` turns it off too. */
+  autoCompact: 'off' | 'approve' | 'past'
 }
 
 /** A gate round the mod saw: what was chosen, what was typed. */
@@ -196,10 +206,30 @@ export type FlightLayout = {
   narrow?: boolean
   /** The gate's `[⟳ compact first]` toggle: the next option sent compacts first. */
   compactFirst?: boolean
+  /** The gate round (`<req>:<phase>:<marker mtime>`) last opened at `max` for its story: once per round, so a shrink to `open` holds. */
+  autoMax?: string
 }
 
 /** 0.8.1: the diff the cockpit shows, read by the press that opened it (git is never asked while drawing). */
 export type FlightDiff = { req: string; path: string; source: string | null; isNew: boolean }
+
+/** 0.12.0: plan v1.17 §3's seven band states, carried on the `band` surface's `Band.state`. The row draws the same in each. */
+export type FlightBandState = 'idle' | 'running' | 'fanout' | 'gate' | 'findings' | 'boundary' | 'blocked'
+/**
+ * Why the band is `blocked`, one cause each with its own clear (REQ-004 ADV-007): `turn`, the main loop's last turn ended
+ * in an error or an abort (cleared by its next answered turn); `fault`, a `ui.fault` for this mod (the same clear); `scan`,
+ * the last vault scan threw (cleared by the next good scan).
+ */
+export type FlightBlocked = 'turn' | 'fault' | 'scan'
+/** What `bandState()` decides from. `lanesLive`: this session's subagents with no end yet. */
+export type FlightBandInput = { blocked: boolean; gate: boolean; findings: boolean; lanesLive: number; busy: boolean; boundary: boolean }
+
+/**
+ * 0.12.0: a REQ's `ui/aside.json` as scan() found it at an open gate (aside.ts `AsideAtom`): its text, or, over the
+ * 4096-byte budget, only its size (never read). `marker` is the open marker's raw text from the same scan: checkAside
+ * reads the gate from it with the CLI's rule (REQ-004 ADV-006), never from parseMarker.
+ */
+export type FlightAside = ({ text: string; mtime: number } | { oversize: number; mtime: number }) & { marker: string }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -221,8 +251,11 @@ declare module 'claude-code' {
       gate: Record<string, FlightGateAsk>
       strip: FlightStripEntry[]
       layout: FlightLayout
-      pending: { req: string; at: number } | null
+      /** `marker` = the answered gate's `.awaiting-approval` mtime; `started` = its turn began. */
+      pending: { req: string; at: number; marker?: number | null; started?: boolean } | null
       diff: FlightDiff | null
+      /** aside[req]: that REQ's aside at its open gate; a REQ with no open gate or no file has no entry. */
+      aside: Record<string, FlightAside>
     }
   }
 }

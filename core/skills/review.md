@@ -340,6 +340,12 @@ If any criterion isn't met, flag it as a Critical finding.
 }
 ```
 
+### 7a. Write the story
+
+Run `/debrief` steps 1–4 for this REQ with `--gate review` (`$TOOLKIT_PATH/core/skills/debrief.md`), now that `verification.md` is written (steps 4–6): what each reviewer looked for and what they found, told to your lead — the acceptance-criteria status, and the findings you would accept or defer and why. It reads `verification.md` up to and including "Findings at a glance", never `review-log.md`. No findings table: the cockpit's FINDINGS grid on this page is it, and its ids are what `fix <ids>` takes. No ask is put (it comes once, at ship): the trail's defaults, nothing recorded. Do not run debrief's step 5 — the card carries the story's first sentence, and the cockpit draws the rest above the options.
+
+Skipped when this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`: there the orchestrator writes the story only if the gate pauses for a person (`debrief.md` → *Under /autopilot and /sprint*).
+
 ### 8. Write the gate marker
 
 Write `.adlc/<REQ_PATH>/.awaiting-approval` per GATE-PROTOCOL → *The marker*, with this gate's options. Include `fix all` whenever at least one actionable finding exists; set `Recommended:` to the option `MY READ` will name.
@@ -360,14 +366,16 @@ Recommended: <label>
 Files:
   - .adlc/<REQ_PATH>/verification.md
   - .adlc/<REQ_PATH>/review-log.md (full narratives — open on demand)
+  - .adlc/<REQ_PATH>/debrief.md   (the story, step 7a)
 ```
 
 ### 9. Emit the gate card
 
 Emit the gate per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. A review gate **leads with findings** — that's its `NEEDS YOU` — and swaps in its own options (`fix` alongside approve/revise/abort). Map:
 
-- **Header** — `Gate 4 of 5 · Review · REQ-NNN-<slug>`.
+- **Header** — `GATE 4/5 · Review · REQ-NNN-<slug>`.
 - **Verdict** — e.g. "`<total>` findings — `<k>` need a call", or "clean — no findings, recommend approve".
+- **IN ONE BREATH** — the story's first sentence (step 7a), one line, right after the verdict (GATE-PROTOCOL → *The story is part of every card*).
 - **FINDINGS** — the consolidated list, one line each, prefixed by severity `crit / maj / min` (drop trivial to a count) and the originating reviewer; group the Critical + Major at the top. Suffix needs-decision findings with `— your call`, so the scope of `fix all` is visible on the card. This block *is* the `NEEDS YOU` for this gate.
 - **READY** (brief) — `<4 or 5>` reviewers ran; `<total>` possible lessons noted (you decide what to keep at `/wrapup`); how the UI was checked + counts (or "UI check skipped — nothing visual changed"; omit entirely when the project has no frontend); when any doc is now out of date, name it ("docs now stale: docs/auth.md — update it in this branch before merging").
 - **CHECKS** — the step-0 `verify:` line first, then the acceptance-criteria check as one compact `✓ / ⚠` line; call out any special item (a reflector `vault-stale` finding, an `adr-conflict`, an architecture "new ADR needed") on its own line since those need deliberate handling. Every pass names where it was seen (invariant 8): `✓ tests 41/41 — verify-output.md:14`, `✓ AC 5/5 — verification.md § Acceptance criteria check`.
@@ -379,6 +387,7 @@ Example shape:
 ```
 GATE 4/5 · Review · REQ-NNN-<slug>
    3 findings — 1 needs a call
+IN ONE BREATH  Reviewers found a double-charge path on retry; the rest is minor.
 
 FINDINGS    critical · correctness — double-charge path on retry
                        (src/pay/retry.ts:88)
@@ -434,7 +443,7 @@ If `fix: <ids>`, `fix: all-major`, or `fix: all`:
    **Slim pipelines follow the same split from round 1.** `/task` and `/bugfix` dispatch fewer reviewers, not a different file layout: narrative in `review-log.md`, digest in `verification.md`, from the first pass. Being a slim pipeline is not a licence to grow the verdict file without bound.
 
    **From round 3, say the number out loud.** Lead the re-emitted gate card with `Re-review round <N> · verdict file <N>KB`. This does not block — the loop is the user's to run, each round on their say-so — but round five should never arrive unannounced.
-5. Refresh `verification.md` — digest rows, consolidated entries, summary counts — from the updated log. Rewrite the marker with the new counts and options before the card, then re-emit the gate card with updated counts — and, when the set excluded needs-decision findings, carry those into `NEEDS YOU` by ID — and end the turn.
+5. Refresh `verification.md` — digest rows, consolidated entries, summary counts — from the updated log. Rewrite the story (step 7a — no ask is put: the marker is on disk), then the marker with the new counts and options, before the card, then re-emit the gate card with updated counts — and, when the set excluded needs-decision findings, carry those into `NEEDS YOU` by ID — and end the turn.
 
 If `abort`:
 
@@ -456,6 +465,7 @@ If `abort`:
 
 - `.adlc/<REQ_PATH>/verification.md` (the compact verdict file — digest, consolidated findings, summary, AC check; target ≤8KB)
 - `.adlc/<REQ_PATH>/review-log.md` (full reviewer narratives and re-review threads; on no later phase's load path)
+- `.adlc/<REQ_PATH>/debrief.md` (the story, rewritten for this gate and after every fix round)
 - `.adlc/<REQ_PATH>/review-packet.md` (shared reviewer context; target ≤120KB, ceiling 250KB — measured size recorded in its header and in `verification.md`'s Summary; `review.packet.exclude` globs and line-ending noise never enter it; round ≥2 carries only that round's files)
 - `.adlc/<REQ_PATH>/lesson-candidates.md` (appended to by the four reviewers; persists for /wrapup to verdict)
 - Updates to `pipeline-state.json` (findings counts, gateState)

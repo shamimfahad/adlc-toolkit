@@ -36,24 +36,37 @@
 // 0.8.1 — the record true. A render only reads: git, the diff and the viewed marks are written from the press
 // or the event that asked (a write made while drawing is refused and was lost). A REQ at the ship gate is in
 // flight. No band Button has a digit key. The band composes with what other plugins draw there (`next`).
+//
+// 0.11.0 — the story at the gate. debrief.md, rewritten at every gate, is the gate page's body on that gate's tab:
+// GATE line → story → the phase's interactive blocks → the options, last. At `max` the page folds to fit the band
+// (no row below the options); mermaid-ascii runs in scan(), never in the draw. The debrief sub-view is gone.
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register, RenderInput } from 'claude-code'
 
 import type {
-  FlightCount, FlightDeck, FlightDiff, FlightFuel, FlightFuelRow, FlightGateAsk, FlightGit, FlightHeight, FlightItem, FlightLane, FlightLayout, FlightOption,
-  FlightPicks, FlightReq, FlightRound, FlightRun, FlightSettings, FlightSince, FlightStripEntry, FlightSub, FlightTab, FlightTouched,
+  FlightAside, FlightBandState, FlightBlocked, FlightCount, FlightDeck, FlightDiff, FlightFuel, FlightFuelRow, FlightGateAsk, FlightGit, FlightHeight, FlightItem, FlightLane, FlightLayout, FlightOption,
+  FlightPicks, FlightReq, FlightRound, FlightRun, FlightSettings, FlightSince, FlightStripEntry, FlightSub, FlightTab,
   FlightTrail, FlightView, FlightViewed,
 } from '../types'
 import {
   EDITOR_PRESETS, absPath, acCheckOf, acceptanceOf, addFuel, asFuelRow, baseName, behaviourOf, blastRadius, bulletsOf,
-  consequences, criterionTitle, editorHref, findingsOf, plainMd, type Finding, gitPlan, hasPointer, knowledgeHits, mermaidFences, mergeTouched, parseLsTree, parseNameStatus,
-  parseNumstat, parsePorcelain, parseTable, parseTask, pathKey, planVsActual, pointerSpans, rails, roundOf, rosterOf, severityRank,
-  sumFuel, summaryGaps, tiersOf, type PlanRow, type TaskDoc,
+  consequences, editorHref, findingsOf, plainMd, type Finding, gitPlan, hasPointer, knowledgeHits, mermaidFences, mergeTouched, parseLsTree, parseNameStatus,
+  parseNumstat, parsePorcelain, parseTask, pathKey, planVsActual, roundOf, rosterOf, severityRank,
+  sumFuel, type PlanRow, type TaskDoc,
 } from './evidence'
+import { apply, emptyState } from './a2ui'
+import { BUDGETS, checkAside, type AsideAtom } from './aside'
+import { C, glyphOf, mapSurface, type MapCtx } from './mapper'
 import {
-  ID_SRC, bar, buildReq, clip, clock, describeTool, idOf, isActive, isLanded, kindOf, markSpans, parseDispatch, parseGateCard, pulse,
-  spinFrame, splitFolder, tokens, typicalCost, type PipelineState,
+  COMPACT_TIMEOUT_MS, DEBRIEF_LABELS, ID_SRC, MERMAID_MAX_NODES, STORY_GATES, autoCompactApplies, bandState, bar, buildReq, clip, clock, describeTool, gateNumber,
+  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, nodeCount, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
+  splitFolder, tokens, typicalCost,
+  type ArtOf, type Debrief, type DebriefReader, type PipelineState,
 } from './model'
+import {
+  BAND_SURFACE, DEBRIEF_GUTTER, OPTION_KEYS, STORY_ALL, buildAside, buildBandHead, buildBandRow, buildPage, buildTodoPage, chipState, shortId, storySections,
+  type CardView, type EvidenceView, type GateLineView, type StorySec,
+} from './surfaces'
 import {
   age, artifactsFor, compactBrief, dateOf, filterItems, firstLine, hotFor, hotTail, notesFor, optionHead, optionsFromDecision, standardOptions, idOrder, flyingTarget,
   inFlight, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseNames, phaseOf, recordDecisionsFor, recordSectionsFor, replyFor, replyOf,
@@ -69,7 +82,7 @@ const focusA = atom({ plugin: 'adlc-flightdeck', key: 'focus' } as const, null a
 const viewA = atom({ plugin: 'adlc-flightdeck', key: 'view' } as const, { req: null, tab: 1, sub: { kind: 'page' }, home: true } as FlightView)
 const itemsA = atom({ plugin: 'adlc-flightdeck', key: 'items' } as const, [] as FlightItem[])
 const trailA = atom({ plugin: 'adlc-flightdeck', key: 'trail' } as const, {} as FlightTrail)
-const DEFAULTS: FlightSettings = { openOnStart: false, band: true, cards: true, narrowAt: 84, showAll: false, history: 'all', editorUri: EDITOR_PRESETS[0]?.value ?? 'vscode://file/{path}:{line}:{col}', compact: 'button', compactAt: 70 }
+const DEFAULTS: FlightSettings = { openOnStart: false, band: true, cards: true, narrowAt: 84, showAll: false, history: 'all', editorUri: EDITOR_PRESETS[0]?.value ?? 'vscode://file/{path}:{line}:{col}', compact: 'button', compactAt: 70, autoCompact: 'off' }
 const settingsA = atom({ plugin: 'adlc-flightdeck', key: 'settings' } as const, DEFAULTS)
 const filtersA = atom({ plugin: 'adlc-flightdeck', key: 'filters' } as const, { author: null, text: '' } as { author: string | null; text: string })
 const gitA = atom({ plugin: 'adlc-flightdeck', key: 'git' } as const, {} as Record<string, FlightGit>)
@@ -78,8 +91,12 @@ const picksA = atom({ plugin: 'adlc-flightdeck', key: 'picks' } as const, {} as 
 const gateA = atom({ plugin: 'adlc-flightdeck', key: 'gate' } as const, {} as Record<string, FlightGateAsk>)
 const stripA = atom({ plugin: 'adlc-flightdeck', key: 'strip' } as const, [] as FlightStripEntry[])
 const layoutA = atom({ plugin: 'adlc-flightdeck', key: 'layout' } as const, { height: 'band' } as FlightLayout)
-const pendingA = atom({ plugin: 'adlc-flightdeck', key: 'pending' } as const, null as { req: string; at: number } | null)
+// A reply holds until the gate it answered moves on (its marker rewritten or gone), not just until a turn ends —
+// a turn can end with the work still running in a background agent, and the card must not offer the gate again meanwhile.
+const pendingA = atom({ plugin: 'adlc-flightdeck', key: 'pending' } as const, null as { req: string; at: number; marker?: number | null; started?: boolean } | null)
 const diffA = atom({ plugin: 'adlc-flightdeck', key: 'diff' } as const, null as FlightDiff | null)
+// 0.12.0: each open gate's `ui/aside.json` as scan() found it, with the marker it is checked against (REQ-004 TASK-009).
+const asideA = atom({ plugin: 'adlc-flightdeck', key: 'aside' } as const, {} as Record<string, FlightAside>)
 
 const LINGER_MS = 9000 // a landed lane stays on the live list this long
 const GATE_TICK_MS = 60_000 // while only gates wait, the clock the band draws moves this often
@@ -95,6 +112,7 @@ const MARKER_MAX = 4096
 const NARROW_AT = 84 // default: band body columns below which chips shrink and the tab row becomes the list home
 const STATUS_AT = 110 // band body columns from which each phase tab carries its one-line status
 const USAGE_EVERY_MS = 5000
+const AGENTS_EVERY_MS = 2000 // how long one `$.agent.list()` answer numbers the lanes
 /**
  * Keys the pane binds. `Button.hotkey` takes one digit or one lowercase letter and refuses
  * anything else (claude-code types, ButtonProps.hotkey), so the plan's `[` / `]` and its
@@ -106,13 +124,7 @@ const USAGE_EVERY_MS = 5000
 // 0.8.1: no digit on any band Button. A bare digit typed into an empty prompt presses a band Button keyed with it
 // (live on 2.1.318), so a digit key answers a gate by accident; a letter fires only once the band has focus.
 const KEYS = { mermaid: 'm', compose: 'c' } as const
-/**
- * The gate's options, by position on the open gate's page: a b d e f g i j. Positional, so the same option keeps
- * its key across redraws and two options never share one. It skips every other letter this mod binds or shows in
- * the same view: `c` (compose, on the review page beside the options), `m` (KEYS.mermaid), `h` / `s` (the narrow
- * header's history / settings labels, click-only). The narrow list home's rows carry no key.
- */
-const OPTION_KEYS = ['a', 'b', 'd', 'e', 'f', 'g', 'i', 'j']
+// The gate's options take their letters by position (OPTION_KEYS, surfaces.ts: the builder hands them out).
 const APPROVE_LIKE = /^(approve|fix|merge|ship|accept all)/i
 
 // One palette, theme keys only, so light and dark themes both hold.
@@ -133,7 +145,9 @@ const sev = (s: string) => (/crit/.test(s) ? 'error' : /major/.test(s) ? 'warnin
 
 // Module-local, rebuilt on reload; everything drawn lives in $.state.
 let vault: string | null = null
-let scanQueued = false
+const SCAN_LOST_MS = 5_000 // a queued scan this old was refused, not slow
+const scans = scanQueue(SCAN_LOST_MS) // queueScan's state: queued, since when, which queue
+let resuming = false // resumeGate in flight: one click, one run
 let since: FlightSince = {}
 const lastPhase = new Map<string, number>() // id → phase at the previous scan, so the pane follows a phase change
 const stateOf = new Map<string, PipelineState>() // id → pipeline-state.json as last read
@@ -142,9 +156,27 @@ const recordOf = new Map<string, string>() // id → record path
 const recordCache = new Map<string, { mtime: number; rec: Record_ }>()
 const textCache = new Map<string, { mtime: number; text: string }>()
 const gitBusy = new Set<string>()
-const mermaidCache = new Map<string, string | null>()
+/** mermaid-ascii's drawings, by `width:src`: its lines, or why there are none. Filled by scan(), read by the draw (D9). */
+const mermaidCache = new Map<string, string[] | 'missing' | 'failed'>()
+const storySeen = new Map<string, { mtime: number; fences: string[] }>() // debrief.md path → its small mermaid fences at that mtime
+let lastBodyColumns = 0 // the band's width at the last draw: scan() draws mermaid for it
+let storiesBusy = false // drawStories is running: a scan meanwhile leaves its REQs here, drawn once the run ends
+let storiesNext: readonly FlightReq[] | null = null
+const MERMAID_CACHE_MAX = 200
 let busy = false // a main-loop turn is running: set on turn.start, cleared on its turn.complete ($.session.compact rejects mid-turn)
+// The band's `blocked` (plan v1.17 §3), one flag per cause, each with its own clear (REQ-004 ADV-007): the same turn.complete
+// that fails queues a scan 150 ms later, so one shared flag would be cleared by that scan before anyone saw it.
+let turnFailed = false // the main loop's last turn ended in an error or an abort; cleared by its next answered turn
+let faulted = false // ui.fault for this mod; cleared by the main loop's next answered turn
+let scanFailed = false // the last scan threw; cleared by the next good one
+let bandSeen = '' // the band state last logged, so the debug log has one line per change, not one per draw
 let usageSeen: { at: number; percent: number | null } = { at: 0, percent: null }
+// Agent numbers (#n): the place in `$.agent.list()`, worked out at draw. Never stored in state; a lane the list
+// dropped keeps the last number it was drawn with, dimmed. Self-contained: agentPlaces + laneNo + two call sites.
+let agentsSeen: { at: number; places: Map<string, number> | null } = { at: 0, places: null }
+const lastPlace = new Map<string, number>() // lane id → the number it was last drawn with
+let compacting = false // a reply is held for a compaction (compactThenSend): typed replies, buttons and the ring wait for it
+let compactInFlight = false // the engine's compaction has not settled — it can outlive the give-up: no second one starts
 
 type Dollar = Parameters<Hook<'session.start'>>[0]
 
@@ -189,6 +221,26 @@ async function record($: Dollar, id: string): Promise<Record_ | null> {
   } catch { return null }
 }
 
+/**
+ * A REQ's `ui/aside.json` (the model's note, written by `adlc.mjs ui aside`) as aside.ts takes it: stat first, and a file
+ * over the byte budget is never read, only its size kept; a link or anything not a file is not read at all. Through the
+ * mtime cache, like every vault read. Only scan() calls it, and only for a REQ whose gate is open.
+ */
+async function asideFile($: Dollar, folder: string): Promise<AsideAtom | null> {
+  const path = `${folder}/ui/aside.json`
+  let st
+  try { st = await $.fs.stat(path) } catch { return null }
+  if (st.kind !== 'file' || st.isLink) return null
+  if (st.size > BUDGETS.asideBytesMax) return { oversize: st.size, mtime: st.mtimeMs }
+  const hit = textCache.get(path)
+  if (hit && hit.mtime === st.mtimeMs) return { text: hit.text, mtime: st.mtimeMs }
+  try {
+    const text = await $.fs.read(path)
+    textCache.set(path, { mtime: st.mtimeMs, text })
+    return { text, mtime: st.mtimeMs }
+  } catch { return null }
+}
+
 /** Every `tasks/TASK-*.md` of a REQ folder, parsed. */
 async function tasksOf($: Dollar, folder: string | null): Promise<TaskDoc[]> {
   if (!folder) return []
@@ -219,7 +271,18 @@ async function walk($: Dollar, root: string, rel: string, depth: number, out: Fo
   }
 }
 
+/** A vault scan that remembers whether it threw: the band is `blocked` until the next good one (ADV-007). */
 async function scan($: Dollar): Promise<void> {
+  try {
+    await scanVault($)
+    scanFailed = false
+  } catch (err) {
+    scanFailed = true
+    throw err
+  }
+}
+
+async function scanVault($: Dollar): Promise<void> {
   vault ??= await findVault($)
   if (!vault) return
   const found: Found[] = []
@@ -228,6 +291,7 @@ async function scan($: Dollar): Promise<void> {
   const reqs: FlightReq[] = []
   const items = new Map<string, FlightItem>()
   const asks: Record<string, FlightGateAsk> = {}
+  const asides: Record<string, FlightAside> = {}
   let sinceChanged = false
 
   for (const f of found) {
@@ -268,6 +332,9 @@ async function scan($: Dollar): Promise<void> {
       // 1.12: the marker carries the gate's options. Read through the mtime cache, capped; a 1.11 marker yields none.
       const text = await cached($, `${f.path}/.awaiting-approval`)
       if (text !== null) asks[id] = parseMarker(text.slice(0, MARKER_MAX))
+      // 0.12.0: the model's note for this gate; checked at render against this marker's raw text (aside.ts).
+      const aside = text !== null ? await asideFile($, f.path) : null
+      if (aside && text !== null) asides[id] = { ...aside, marker: text.slice(0, MARKER_MAX) }
     }
     const r = buildReq(f.name, st ?? {}, waitingSince !== null, waitingSince, Math.max(touchedAt, waitingSince ?? 0))
     if (active) {
@@ -292,9 +359,15 @@ async function scan($: Dollar): Promise<void> {
   const deck: FlightDeck = { vault, reqs, scannedAt: now }
   await update($, deckA, () => deck)
   await update($, gateA, () => asks) // a marker gone → its entry gone
-  // A reply sent whose turn never completed (dropped, the session restarted): let the bar go after the gate moved or 10 min.
+  await update($, asideA, () => asides) // so is its aside
+  // A reply holds until its gate moves on: the marker rewritten (the next card) or gone. A reply whose turn never
+  // started (dropped, the session restarted) lets go after 10 min.
   const pend = await read($, pendingA)
-  if (pend && (!reqs.some(r => r.id === pend.req && r.waiting) || now - pend.at > 600_000)) await update($, pendingA, () => null)
+  if (pend) {
+    const at = reqs.find(r => r.id === pend.req && r.waiting)
+    const moved = !at || (pend.marker != null && at.waitingSince !== pend.marker)
+    if (moved || (!pend.started && now - pend.at > 600_000)) await update($, pendingA, () => null)
+  }
   const members: { id: string; sprint: string }[] = []
   for (const reg of await sprintFiles($)) { const text = await cached($, reg); if (text) members.push(...sprintMembers(text)) }
   // 0.7.0: the strip and the band's counts take the REQs in flight — started, not yet at their last phase (0.8.1: or at its gate) — not every
@@ -317,6 +390,47 @@ async function scan($: Dollar): Promise<void> {
   const view = await read($, viewA)
   const focus = await read($, focusA)
   for (const id of new Set([view.req, focus])) if (id && reqs.some(r => r.id === id)) void refreshGit($, id).catch(() => {})
+  await maxForStory($, reqs, view.req ?? focus).catch(() => {})
+  void runStories($, reqs) // never awaited: a slow mermaid-ascii must not hold the scan (REVIEW-2 #10)
+}
+
+/** A REQ's story, by the gate it was written for (`spec` 1 … `ship` 5; a head without `gate:` is the ship's), or null. */
+async function storyGateOf($: Dollar, id: string): Promise<number | null> {
+  const folder = folderOf.get(id)
+  if (!folder || /^BUG-/.test(id)) return null
+  const text = await cached($, `${folder}/debrief.md`)
+  if (text === null) return null
+  const d = parseDebrief(text)
+  return d.head || d.sections.length ? gateNumber(d.head?.gate ?? 'ship') : null
+}
+/** One gate round of one REQ: a new marker (a new round) is a new key. */
+const gateKey = (r: FlightReq) => `${r.id}:${r.phase}:${r.waitingSince ?? 0}`
+
+/**
+ * REVIEW-2 #3: a gate with a story opens the band at full height. On a new gate round of the REQ in view whose story
+ * was written for this gate, an `open` band goes to `max`, once per round (`layout.autoMax`), so the reader's
+ * later shrink to `open` holds. A band already at `max` only records the round; one collapsed to its row is left
+ * alone (openOn applies the same rule when it is opened).
+ */
+async function maxForStory($: Dollar, reqs: readonly FlightReq[], id: string | null) {
+  const r = reqs.find(x => x.id === id && x.waiting && x.kind === 'req')
+  if (!r) return
+  const layout = await read($, layoutA)
+  const key = gateKey(r)
+  if (layout.height === 'band' || layout.autoMax === key) return
+  if ((await storyGateOf($, r.id)) !== r.phase) return
+  await update($, layoutA, (l): FlightLayout => ({ ...l, height: 'max', autoMax: key }))
+}
+
+/** drawStories behind an in-progress flag: a scan during a run is not run alongside it, but once it ends, with its REQs. */
+async function runStories($: Dollar, reqs: readonly FlightReq[]): Promise<void> {
+  if (storiesBusy) { storiesNext = reqs; return }
+  storiesBusy = true
+  try {
+    for (let next: readonly FlightReq[] | null = reqs; next; next = storiesNext, storiesNext = null) {
+      await drawStories($, next).catch(() => {})
+    }
+  } finally { storiesBusy = false }
 }
 
 /** The sprint registries: `sprints/SPRINT-*.json`, flat or one month folder down. */
@@ -335,11 +449,13 @@ async function sprintFiles($: Dollar): Promise<string[]> {
   return out.sort().slice(-6)
 }
 
-/** Coalesces bursts of triggers into one scan. */
+/** Coalesces bursts of triggers into one scan (model.ts scanQueue: a refused timer, a throw, a lost queue). */
 function queueScan($: Dollar, delayMs = 150) {
-  if (scanQueued) return
-  scanQueued = true
-  $.clock.after(delayMs, () => { scanQueued = false; void scan($).catch(() => {}) })
+  scans.trigger({
+    now: () => $.clock.now(),
+    after: (ms, fn) => $.clock.after(ms, fn),
+    run: () => { void scan($).catch(() => {}) },
+  }, delayMs)
 }
 
 // ---------- git: asked, never told ----------
@@ -445,18 +561,63 @@ async function unmarkViewed($: Dollar, req: string, path: string) {
   if (vault) void $.store.set(`viewed:${vault}`, v).catch(() => {})
 }
 
-/** A Mermaid fence as Unicode boxes, via mermaid-ascii when it is on PATH; null when it is not. Cached by source. */
-async function renderMermaid($: Dollar, src: string, width: number): Promise<string | null> {
+/**
+ * A Mermaid fence as Unicode boxes, via mermaid-ascii when it is on PATH. Cached by `width:src`: the lines, or
+ * `missing` (the binary could not start) / `failed` (it ran and drew nothing). Called from scan(), never the draw.
+ */
+async function renderMermaid($: Dollar, src: string, width: number): Promise<string[] | 'missing' | 'failed'> {
   const key = `${width}:${src}`
   const hit = mermaidCache.get(key)
   if (hit !== undefined) return hit
-  let out: string | null = null
+  let out: string[] | 'missing' | 'failed'
   try {
-    const r = await $.process.run(['mermaid-ascii', '--max-width', String(Math.max(40, width))], { stdin: src, timeoutMs: 10_000 })
-    out = r.exitCode === 0 && r.stdout.trim() ? r.stdout.replace(/\s+$/, '') : null
-  } catch { out = null }
+    const r = await $.process.run(['mermaid-ascii', '--max-width', String(Math.max(20, width))], { stdin: src, timeoutMs: 10_000 })
+    out = r.exitCode === 0 && r.stdout.trim() ? r.stdout.replace(/\s+$/, '').split('\n') : 'failed'
+  } catch { out = 'missing' }
+  if (mermaidCache.size >= MERMAID_CACHE_MAX) { const oldest = mermaidCache.keys().next().value; if (oldest !== undefined) mermaidCache.delete(oldest) }
   mermaidCache.set(key, out)
   return out
+}
+
+/** The story column the draw gives a fence at a band width: beside the 18-column gutter from 110 (or the narrow setting), else two in. */
+const storyColumn = (bodyColumns: number, narrowAt: number) => {
+  const W = Math.max(30, bodyColumns - 2)
+  return bodyColumns >= Math.max(STATUS_AT, narrowAt || NARROW_AT) ? W - DEBRIEF_GUTTER : W - 2
+}
+
+/**
+ * D9: the stories' Mermaid fences (≤5 nodes) drawn off the draw. For each REQ in flight, debrief.md is parsed again
+ * only when its mtime moves; a fence not yet drawn at the width the last draw used is drawn now, and the band is
+ * asked to redraw. One `mermaid-ascii` that cannot start is not tried again for the rest of this scan.
+ */
+async function drawStories($: Dollar, reqs: readonly FlightReq[]): Promise<void> {
+  if (!lastBodyColumns) return // no draw yet: no width to draw for
+  const width = storyColumn(lastBodyColumns, (await read($, settingsA)).narrowAt)
+  let drew = false
+  for (const r of reqs) {
+    const folder = r.kind === 'req' ? folderOf.get(r.id) : undefined
+    if (!folder) continue
+    const path = `${folder}/debrief.md`
+    let mtime = 0
+    try { mtime = (await $.fs.stat(path)).mtimeMs } catch { storySeen.delete(path); continue }
+    let seen = storySeen.get(path)
+    if (!seen || seen.mtime !== mtime) {
+      const text = await cached($, path)
+      const fences = text === null ? [] : parseDebrief(text).sections.flatMap(s => s.blocks)
+        .flatMap(b => (b.kind === 'fence' && b.lang === 'mermaid' && b.src && nodeCount(b.src) <= MERMAID_MAX_NODES ? [b.src] : []))
+      seen = { mtime, fences }
+      storySeen.set(path, seen)
+      // debrief.md moved: a fence `missing` at any width is tried again (mermaid-ascii may have been installed since).
+      for (const [k, v] of [...mermaidCache]) if (v === 'missing' && fences.includes(k.slice(k.indexOf(':') + 1))) mermaidCache.delete(k)
+    }
+    for (const src of seen.fences) {
+      if (mermaidCache.has(`${width}:${src}`)) continue
+      const out = await renderMermaid($, src, width)
+      drew = true
+      if (out === 'missing') { for (const s of seen.fences) if (!mermaidCache.has(`${width}:${s}`)) mermaidCache.set(`${width}:${s}`, 'missing'); break }
+    }
+  }
+  if (drew) { try { $.ui.invalidate('ui.render') } catch {} }
 }
 
 // ---------- fuel: tokens (and landed agents) per REQ per phase, kept across sessions ----------
@@ -555,6 +716,11 @@ async function openOn($: Dollar, height: FlightHeight = 'open') {
     const id = focus && deck.reqs.some(r => r.id === focus) ? focus : strip.find(x => x.here && x.waiting)?.id ?? strip.find(x => x.here && !x.ended)?.id
     const r = deck.reqs.find(x => x.id === id)
     if (r) await setView($, v => ({ ...v, req: r.id, tab: r.phase as FlightTab, sub: { kind: 'page' }, home: true }))
+    // A gate with a story opens at full height, once per gate round (maxForStory's rule).
+    if (r && height === 'open' && r.waiting && r.kind === 'req' && (await read($, layoutA)).autoMax !== gateKey(r) && (await storyGateOf($, r.id)) === r.phase) {
+      await update($, layoutA, (l): FlightLayout => ({ ...l, height: 'max', autoMax: gateKey(r) }))
+      return
+    }
   }
   await setHeight($, height)
 }
@@ -569,35 +735,170 @@ async function contextPercent($: Dollar): Promise<number | null> {
 
 /**
  * Sends a gate reply as the user's own words. One click, one reply: `pending` holds until the
- * next main-loop turn completes. The session must be idle for the turn to start; a reply sent
+ * gate moves on (see `releasePending`). The session must be idle for the turn to start; a reply sent
  * while a background agent runs waits for it, and the bar says so.
  */
-async function sendReply($: Dollar, r: FlightReq, text: string, options: FlightOption[]): Promise<boolean> {
+async function sendReply($: Dollar, r: FlightReq, text: string, options: FlightOption[], via: 'pane' | 'typed' = 'pane'): Promise<boolean> {
   if (await read($, pendingA)) return false
   const at = await $.clock.now()
-  await update($, pendingA, () => ({ req: r.id, at }))
+  await update($, pendingA, () => ({ req: r.id, at, marker: r.waitingSince ?? null, started: false }))
   await touch($, r.id)
   try {
     await $.prompt.submit({ text, asUser: true })
     // Recorded here; the prompt.submit observer skips this plugin's own submits so it is never counted twice.
-    await recordRound($, r, text, options, 'pane').catch(() => {})
+    await recordRound($, r, text, options, via).catch(() => {})
     return true
   } catch {
     await update($, pendingA, () => null)
-    $.ui.toast('could not send — type it in the prompt')
+    refill($, text) // never lost: whoever called, the reply goes back in the box
+    $.ui.toast('not sent — your reply is back in the box')
     return false
   }
 }
 
-/** Compacts at a gate with instructions built from the REQ's state. Rejects mid-turn; resolves `{ skip }` when a hook vetoes. */
-async function compactNow($: Dollar, r: FlightReq): Promise<{ ok: boolean; why?: string }> {
+/**
+ * The main loop's turn ended. The reply it carried is done unless an agent it dispatched is still flying
+ * (a background fixer): then the card stays `sent` until the gate moves on (the scan's rule) or that work lands
+ * and the next main turn ends. An aborted turn always lets go, so a stopped run never leaves the card locked.
+ */
+async function releasePending($: Dollar, aborted: boolean) {
+  const pend = await read($, pendingA)
+  if (!pend) return
+  const working = (await read($, lanesA)).some(l => l.endedAt === null && (l.req === pend.req || l.req === null))
+  if (aborted || !working) await update($, pendingA, () => null)
+}
+
+/**
+ * Compacts: with instructions built from the REQ's state when one is given, a bare compact otherwise.
+ * Rejects mid-turn; resolves `{ ok: false, why }` when a hook vetoes or the engine refuses.
+ */
+async function compactNow($: Dollar, r: FlightReq | null): Promise<{ ok: boolean; why?: string }> {
   if (busy) return { ok: false, why: 'Claude is working — compact when the turn ends' }
-  const ask = (await read($, gateA))[r.id]
   try {
-    const res = await $.session.compact({ instructions: compactBrief(r, stateOf.get(r.id), ask, folderOf.get(r.id), vault) })
+    const res = r
+      ? await $.session.compact({ instructions: compactBrief(r, stateOf.get(r.id), (await read($, gateA))[r.id], folderOf.get(r.id), vault) })
+      : await $.session.compact()
     if ('skip' in res && res.skip) return { ok: false, why: res.skip }
+    usageSeen = { at: 0, percent: null } // the window just shrank: ask again on the next draw
     return { ok: true }
   } catch (err) { return { ok: false, why: String(err instanceof Error ? err.message : err) } }
+}
+
+/** Puts a reply back in the prompt box, after the drop that took it has settled. */
+function refill($: Dollar, text: string) {
+  $.clock.after(0, () => { void $.prompt.fill({ text, mode: 'replace' }).catch(() => {}) })
+}
+
+/** A gate reply waiting on a compaction: its text, the gate's options, and how it was given. Its REQ is compactThenSend's. */
+type HeldReply = { text: string; options: FlightOption[]; via: 'pane' | 'typed' }
+
+/**
+ * The one compact-then-send path: a pressed answer (the toggle or auto compact), a held typed approve, and the
+ * ring (no reply). One compaction at a time: none starts while `compactInFlight`, which clears only when the
+ * engine's compaction settles. `compacting` (a reply is held) clears only once sendReply has returned — by then the
+ * pending reply guards a double send, so no gap lets a second approve through — or after COMPACT_TIMEOUT_MS, when
+ * the reply goes back in the box and is never sent on its own. Both flags are set inside the try, so a clock that
+ * refuses the give-up timer never leaves them stuck: the compaction runs without a ceiling. A failed compaction
+ * still sends; a failed send is put back by sendReply. Never loses the reply. Resolves whether it compacted, even
+ * when it settles after the give-up.
+ */
+async function compactThenSend($: Dollar, r: FlightReq, reply: HeldReply): Promise<boolean>
+async function compactThenSend($: Dollar, r: FlightReq | null, reply: null): Promise<boolean>
+async function compactThenSend($: Dollar, r: FlightReq | null, reply: HeldReply | null): Promise<boolean> {
+  if (compacting || compactInFlight) {
+    if (reply?.via === 'typed') { refill($, reply.text); $.ui.toast('still compacting — your reply is back in the box') }
+    else $.ui.toast('still compacting — try again when it ends')
+    return false
+  }
+  const hold = { settled: false, gaveUp: false } // a box: the timer reads and writes it too
+  let timer: { cancel: () => void } | null = null
+  let res: { ok: boolean; why?: string }
+  let done = false
+  try {
+    compacting = true
+    compactInFlight = true
+    try {
+      timer = $.clock.after(COMPACT_TIMEOUT_MS, () => {
+        if (hold.settled) return
+        hold.gaveUp = true // the deck is free again for replies; the engine's compaction may still finish
+        compacting = false
+        if (reply) { refill($, reply.text); $.ui.toast('compaction is taking too long (it may still finish) — your reply is back in the box') }
+        else $.ui.toast('compaction is taking too long — it may still finish')
+      })
+    } catch {} // no timer: the compaction still runs and the reply still goes out, just without the give-up
+    res = await compactNow($, r)
+    done = true
+  } finally {
+    hold.settled = true
+    compactInFlight = false
+    timer?.cancel()
+    if (!done) compacting = false // nothing to send: never leave the hold up behind a throw
+  }
+  if (hold.gaveUp) return res.ok // a late settle: never sends, but says whether it compacted (compacting was cleared at the give-up)
+  try {
+    if (!reply || !r) {
+      if (!res.ok) $.ui.toast(`not compacted${res.why ? ` (${clip(res.why, 60)})` : ''}`)
+      return res.ok
+    }
+    if (!res.ok) $.ui.toast(`not compacted — sent as is${res.why ? ` (${clip(res.why, 60)})` : ''}`)
+    await sendReply($, r, reply.text, reply.options, reply.via)
+  } finally {
+    compacting = false // the reply is pending (or back in the box): from here the pending reply guards a double send
+  }
+  return res.ok
+}
+
+/** Why the band is blocked now: the first of its three causes that holds (ADV-007), or null. */
+const blockedBy = (): FlightBlocked | null => (turnFailed ? 'turn' : faulted ? 'fault' : scanFailed ? 'scan' : null)
+
+/**
+ * The band's state for the REQ it shows (plan v1.17 §3), from what the render already read: the REQ (`gate`; `boundary`
+ * once phase 2–4's gate is cleared), review findings no pick has answered yet (`findings`), the live lanes and `busy`.
+ * The row draws the same in every state; a change of state is one line in the debug log.
+ */
+function bandOf($: Dollar, r: FlightReq | null, lanes: readonly FlightLane[], undecided: boolean): { state: FlightBandState; blocked: FlightBlocked | null } {
+  const blocked = blockedBy()
+  const state = bandState({
+    blocked: blocked !== null, gate: !!r?.waiting, findings: undecided,
+    lanesLive: lanes.filter(l => l.endedAt === null).length, busy,
+    boundary: !!r && r.phase >= 2 && r.phase <= 4 && stateOf.get(r.id)?.gateState === 'cleared',
+  })
+  const said = `band: ${state}${blocked ? ` (${blocked})` : ''}`
+  if (said !== bandSeen) { bandSeen = said; $.ui.log(said, { to: 'debug' }) }
+  return { state, blocked }
+}
+
+/** At review, a finding no pick has answered yet. */
+const undecidedOf = (r: FlightReq | null, findings: readonly Finding[], picks: Record<string, string> | undefined) =>
+  !!r && r.phase === 4 && findings.some(f => !picks?.[f.id])
+
+/** The command the row's `resume` runs for a REQ at its gate: `/bugfix` for a bug, `/proceed` otherwise; its args, the id. */
+const resumeOf = (r: FlightReq) => ({ command: r.kind === 'bug' ? 'bugfix' : 'proceed', args: r.id })
+
+/**
+ * The row's `resume`, pressed: runs `/proceed <id>` (or `/bugfix <id>`) as if typed, through `$.command.run` (the engine
+ * refuses a plugin's prompt that starts with `/`). The engine queues it until the session is idle; it rejects a name
+ * this session does not know (the ADLC commands not installed here) or a host's limit, and that is said, not swallowed.
+ */
+async function resumeGate($: Dollar, r: FlightReq): Promise<void> {
+  if (resuming) return // a second press while the first is in flight: one click, one run
+  resuming = true
+  const { command, args } = resumeOf(r)
+  try {
+    await $.command.run({ command, args })
+  } catch {
+    $.ui.toast(`/${command} ${args} did not run — type it in the prompt`)
+  } finally { resuming = false }
+}
+
+/**
+ * The header's context ring, pressed: compact now, with the REQ's brief when one is flown, a bare compact otherwise.
+ * Always the person's own choice, so `compact: never` does not stop it. Mid-turn the engine would reject it: say so.
+ */
+async function pressRing($: Dollar, r: FlightReq | null) {
+  if (busy) { $.ui.toast('Claude is working — compact when the turn ends'); return }
+  if (await read($, pendingA)) { $.ui.toast('a reply is on its way — compact when its turn ends'); return }
+  await compactThenSend($, r, null)
 }
 
 /** The options of a REQ's open gate, as the pane would draw them. */
@@ -686,7 +987,11 @@ export const register: Register = on => {
   // `busy`: a main-loop turn is running. Set when it starts (a typed or sent prompt, not a local
   // command that never starts one), cleared on its turn.complete.
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) busy = true
+    if (!e.agentId) {
+      busy = true
+      const pend = await read($, pendingA)
+      if (pend && !pend.started) await update($, pendingA, p => (p ? { ...p, started: true } : p)) // the reply was picked up
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -702,7 +1007,33 @@ export const register: Register = on => {
     if (!e.command && !own) {
       const focus = await read($, focusA)
       const r = deck.reqs.find(x => x.id === named && x.waiting) ?? deck.reqs.find(x => x.id === focus && x.waiting)
-      if (r) await recordRound($, r, e.text, await gateOptions($, r), /\[flightdeck\]/.test(e.text) ? 'pane' : 'typed')
+      if (r) {
+        // A reply held for compaction is still waiting: nothing typed may overtake it. Put it back.
+        if (compacting) {
+          refill($, e.text)
+          return { drop: 'still compacting — your reply is back in the box' }
+        }
+        const options = await gateOptions($, r)
+        // Auto compact: hold a typed approve, compact, then send it ourselves. Only when the session
+        // is idle (mid-turn the engine queues it) and no reply is pending. No round recorded here:
+        // sendReply records the one round when it resends.
+        if (!busy && !(await read($, pendingA))) {
+          const settings = { ...DEFAULTS, ...(await read($, settingsA)) }
+          const pct = settings.autoCompact === 'past' ? await contextPercent($) : null
+          if (autoCompactApplies(settings, pct, e.text, r.phase, 'typed')) {
+            // A compaction given up on may still be running in the engine: no second one on top of it.
+            if (compactInFlight) {
+              refill($, e.text)
+              return { drop: 'still compacting — your reply is back in the box' }
+            }
+            const reply: HeldReply = { text: e.text, options, via: 'typed' }
+            // `compacting` is set inside: a refused timer leaves nothing stuck.
+            $.clock.after(0, () => { void compactThenSend($, r, reply).catch(() => {}) })
+            return { drop: 'compacting first — your reply follows' }
+          }
+        }
+        await recordRound($, r, e.text, options, /\[flightdeck\]/.test(e.text) ? 'pane' : 'typed')
+      }
     }
     return next(e)
   }).catch(($, e, next) => next(e)) // an observer: a failure never touches the prompt
@@ -777,8 +1108,10 @@ export const register: Register = on => {
       }
     } else {
       if (!id) {
-        busy = false // the main loop's turn is over: compact can run, and a reply the pane sent has been picked up
-        if (await read($, pendingA)) await update($, pendingA, () => null)
+        busy = false // the main loop's turn is over: compact can run
+        if (e.isAborted || e.reason === 'error') turnFailed = true
+        else if (e.reason === 'answer') { turnFailed = false; faulted = false } // only an answered turn clears them, never a scan
+        await releasePending($, e.isAborted)
       }
       await burn($, null, null, amount, false)
       // The main loop's gate card: keep it, so a phase tab can show it after it scrolled away.
@@ -799,6 +1132,12 @@ export const register: Register = on => {
     queueScan($)
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  // ui.fault: something this mod drew failed on a surface. Observe only; the band is `blocked` until the next answered turn.
+  on('ui.fault', async ($, e, next) => {
+    faulted = true
+    return next(e)
+  })
 
   // ---------- spinner: say who the main loop is waiting on ----------
 
@@ -834,7 +1173,10 @@ export const register: Register = on => {
     if (!r) { if (below) return below; const { Box: Empty } = $.ui.resolve(e); return <Empty /> } // nothing beneath, nothing in flight: an empty band
     const lanes = await read($, lanesA)
     const now = (await read($, nowA)) || (await $.clock.now())
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const els = $.ui.resolve(e)
+    const { Box } = els
+    const settings = { ...DEFAULTS, ...(await read($, settingsA)) }
+    const pct = await contextPercent($) // the ring: every height, not only at a gate
     const busyLanes = lanes.filter(l => l.endedAt === null && (l.req === r.id || l.req === null)).length
     const done = r.tasks.filter(t => isLanded(t.status)).length
     const atGate = flyingReqs.filter(x => x.waiting).length
@@ -849,29 +1191,22 @@ export const register: Register = on => {
       ? pending?.req === r.id ? 'sent' : `gate: ${rec ? `${optionHead(rec.label)}?` : ask ? clip(ask, 28) : 'waiting on you'}`
       : [r.tasks.length > 0 && r.phase === 3 ? `${done}/${r.tasks.length} tasks` : '', busyLanes ? `${spinFrame(now)} ${busyLanes} flying` : ''].filter(Boolean).join(' · ')
     const open = () => void openOn($).catch(() => {})
-    const row = (
-      <Box flexDirection="row" justifyContent="space-between" paddingX={1} height={1} overflow="hidden">
-        <Box flexDirection="row" flexShrink={1} overflow="hidden">
-          <Button key="band-open" plain onPress={open}>
-            <Text color={r.waiting ? 'warning' : ACCENT} bold>✈ {r.id}</Text>
-            <Text> · {r.phaseName}</Text>
-            {status ? <Text color={r.waiting ? 'warning' : undefined} dimColor={!r.waiting}> · {status}</Text> : null}
-            <Text dimColor> · {flyingReqs.length} in flight</Text>
-            {atGate > 0 ? <Text color="warning"> · {atGate} at gate</Text> : null}
-          </Button>
-        </Box>
-        <Box flexDirection="row" flexShrink={0}>
-          {r.waiting && !seen && !e.props.isWorking && <Text> </Text>}
-          {r.waiting && !seen && !e.props.isWorking && (
-            <Button key={`resume-${r.id}`} plain label="resume"
-              onPress={() => void $.prompt.submit({ text: `/${r.kind === 'bug' ? 'bugfix' : 'proceed'} ${r.id}` })} />
-          )}
-          <Text> </Text>
-          <Button key="expand" plain label="⤢" onPress={open} />
-        </Box>
-      </Box>
-    )
-    return below ? <Box flexDirection="column">{row}{below}</Box> : row
+    // The row is the `band` surface: built, folded by the processor, drawn by the mapper (REQ-004, ADR-005).
+    const folder = r.phase === 4 ? folderOf.get(r.id) : undefined
+    const undecided = undecidedOf(r, folder ? findingsOf(await cached($, `${folder}/verification.md`)) : [], r.phase === 4 ? (await read($, picksA))[r.id] : undefined)
+    const surface = apply(emptyState(), buildBandRow({
+      ...bandOf($, r, lanes, undecided), pct, compactAt: settings.compactAt,
+      id: r.id, phaseName: r.phaseName, waiting: r.waiting, status, flying: flyingReqs.length, atGate,
+      // Resume only for a gate this session has no card for (see `seen`): /proceed re-emits it.
+      resume: r.waiting && !seen && !e.props.isWorking ? `/${resumeOf(r).command} ${resumeOf(r).args}` : null,
+    })).state.get(BAND_SURFACE)
+    const [row] = mapSurface(surface, els, {
+      open,
+      // 0.11.0 sent this as a prompt, which the engine refuses (a `/` text would run a command as the user): it never ran.
+      resume: () => void resumeGate($, r),
+      pressRing: () => void pressRing($, r).catch(() => {}),
+    }).nodes
+    return (below ? <Box flexDirection="column">{row as never}{below}</Box> : row) as never
   })
 
   // ---------- gate cards: GATE-PROTOCOL's text card, drawn as a card ----------
@@ -983,6 +1318,9 @@ export const register: Register = on => {
       await openOn($, 'max')
       return { text: 'Flightdeck at full height.' }
     }
+    // `/flight debrief [id]`: the live phase page at max with the story's first section unfolded (0.11.0: the story is
+    // the gate's body; there is no debrief view). A tree that fits gets no `ui.scroll`, so nothing is scrolled to.
+    const wantsDebrief = /^debrief\b/.test(args)
     const m = new RegExp(`(?<![\\w-])(${ID_SRC})`).exec(args)
     // A phase named after the id (`/flight REQ-042 review`, or its number) opens that tab instead of the live one.
     const named = /\b(spec|architect|implement|review|ship|report|plan|fix|verify|[1-5])\s*$/.exec(m ? args.slice((m.index ?? 0) + (m[1]?.length ?? 0)) : '')?.[1]
@@ -994,33 +1332,85 @@ export const register: Register = on => {
     const strip = await read($, stripA)
     const focus = m?.[1] ?? (await read($, focusA)) ?? strip.find(x => x.here && x.waiting)?.id ?? strip.find(x => x.here && !x.ended)?.id ?? null
     const live = deck.reqs.find(r => r.id === focus)
+    let story: FlightView['story'] | undefined
+    let storyTab: number | null = null
+    if (wantsDebrief && focus) {
+      const folder = folderOf.get(focus) ?? (await read($, itemsA)).find(i => i.id === focus)?.folder ?? null
+      const text = folder && !focus.startsWith('BUG') ? await cached($, `${folder}/debrief.md`) : null
+      if (text !== null) {
+        const d = parseDebrief(text)
+        const first = DEBRIEF_LABELS.find(l => d.sections.some(x => x.label === l))
+        story = { key: `${focus}:${d.head?.gate ?? 'ship'}`, open: first ? [first] : [] }
+        storyTab = gateNumber(d.head?.gate ?? 'ship') // the story's own tab, not the live phase's, when they differ
+      }
+    }
     // `/flight` alone means "show me my REQ": its live phase, unless the cockpit already sits on one of its phases.
     await setView($, v => ({
       req: focus ?? v.req,
-      tab: tab ?? (typeof v.tab === 'number' && focus === v.req ? v.tab : ((live?.phase ?? 5) as FlightTab)),
+      tab: tab ?? (wantsDebrief ? ((storyTab ?? live?.phase ?? 5) as FlightTab) : typeof v.tab === 'number' && focus === v.req ? v.tab : ((live?.phase ?? 5) as FlightTab)),
       sub: { kind: 'page' },
-      home: !phaseTab, // narrow: the list home first, unless a phase was named
+      home: !phaseTab && !wantsDebrief, // narrow: the list home first, unless a phase (or the story) was named
+      ...(story ? { story } : {}),
     }))
+    if (wantsDebrief && (await read($, layoutA)).height !== 'max') await setHeight($, 'max')
     if (focus) void refreshGit($, focus, true).catch(() => {})
     // History opens on the REQ in view: scroll its row into the band's window once it is drawn.
     if (tab === 'history' && focus) $.clock.after(120, () => { void $.ui.scroll({ to: { key: `hist-${focus}` }, block: 'center' }).catch(() => {}) })
     if ((await read($, layoutA)).height === 'band') await setHeight($, 'open')
-    return { text: 'Flightdeck open above the prompt.' }
+    return { text: wantsDebrief ? 'The gate’s story open in the flightdeck above the prompt.' : 'Flightdeck open above the prompt.' }
   })
+}
+
+
+// ---------- agent numbers: the place in `$.agent.list()` ----------
+
+async function agentPlaces($: Dollar): Promise<Map<string, number> | null> {
+  const now = await $.clock.now()
+  if (now - agentsSeen.at < AGENTS_EVERY_MS && agentsSeen.at > 0) return agentsSeen.places
+  agentsSeen = { at: now, places: agentsSeen.places }
+  try {
+    const list = await $.agent.list()
+    agentsSeen = { at: now, places: new Map(list.map((a, i) => [a.id, i + 1])) }
+  } catch {
+    agentsSeen = { at: now, places: null } // no list: rows go unnumbered
+  }
+  return agentsSeen.places
+}
+
+/** A lane's number: its place in the list, else the last one it was drawn with (dropped). Null when the list failed. */
+function laneNo(places: Map<string, number> | null, id: string): { n: number; dropped: boolean } | null {
+  if (!places) return null
+  const n = places.get(id)
+  if (n !== undefined) {
+    lastPlace.delete(id) // re-set below so the map stays in drawn order and the oldest goes first
+    lastPlace.set(id, n)
+    if (lastPlace.size > 64) lastPlace.delete(lastPlace.keys().next().value as string)
+    return { n, dropped: false }
+  }
+  const last = lastPlace.get(id)
+  return last === undefined ? null : { n: last, dropped: true }
 }
 
 
 // ---------- the cockpit: the band, opened ----------
 // One tree in the AbovePrompt band, laid out as the flightdeck mockup draws it:
-//   level 1   ✈ the in-flight REQs as chips · history · settings · ⤢ · ×
+//   level 1   ✈ the in-flight REQs as chips · the context ring · history · settings · ⤢ · ×
 //   level 2   the five phase tabs, a one-line status under each from 110 columns, a rule (narrow: the list home)
-//   the page  GATE first — its state, and at an open gate the summary, the options, the consequence of the
-//             recommended one and compact first — then the phase's evidence, one titled block each, a blank row apart.
+//   the page  the GATE line first (its state), then — on the tab of the gate it was written for — the story (debrief.md),
+//             then the phase's evidence, one titled block each, and at an open gate the options last: the summary, the
+//             options, the consequence of the recommended one and compact first (0.11.0, design-system principle 3).
+//             At `max` every row is one element, so the page is folded to fit the band by construction (model.ts fitStory).
+//             The evidence is built as Sections (surfaces.ts buildPage) and drawn by the mapper (REQ-004 TASK-007).
 // Called by the band's render hook when the height is open or max.
 
-/** The mockup's palette, as theme keys so light and dark themes both hold. */
-const C = { v: 'autoAccept', amber: 'warning', ok: 'success', link: 'suggestion', red: 'error', faint: 'inactive', dim: 'subtle' } as const
+// ----- the story (0.11.0): debrief.md, as core/skills/debrief.md writes it at every gate, drawn as the gate's body -----
+// Theme keys only, and never the mod's accent (`autoAccept`) inside the story: permission for its title, suggestion for
+// links, warning for ◇ and the gaps, subtle bold for heads, inactive for rules.
 
+/** What the reader condition sets: cold the full story, warm the delta, a handover files first. Read from the head, never recomputed. */
+const DEBRIEF_DEPTH: Record<DebriefReader, string> = { cold: 'full story', warm: 'the delta', handover: 'files first' }
+const DEBRIEF_READER_TONE: Record<DebriefReader, string> = { cold: 'warning', warm: 'success', handover: 'permission' }
+const NO_DEBRIEF = 'no story here yet — each gate writes debrief.md (the working set is local to whoever ran the pipeline)'
 async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' | 'max', below: unknown = null) {
   const deck = await read($, deckA)
   const items = await read($, itemsA)
@@ -1074,13 +1464,21 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     if (r && !gitAll[id]) void refreshGit($, id).catch(() => {}) // first look at it: git is asked from the press, not the draw
   }
   // The gate's options take their letters (OPTION_KEYS) only while the open gate's page is on screen.
-  const gateOnScreen = !!live?.waiting && view.sub.kind === 'page' && (view.tab === live.phase) && !(narrow && view.home !== false)
-  const usagePct = settings.compact !== 'never' && live?.waiting ? await contextPercent($) : null
+  const gateOnScreen = !!live?.waiting && view.sub.kind === 'page' && view.tab === live.phase && !(narrow && view.home !== false)
+  // Asked on every draw (cached 5 s): the header's ring shows it at any height. The gate page still hides its own line on `never`.
+  const usagePct = await contextPercent($)
+  const places = await agentPlaces($) // read, never written: lane numbers are worked out here
+  const numOf = (id: string) => {
+    const no = laneNo(places, id)
+    return no ? <Text dimColor={no.dropped}>#{no.n} </Text> : null
+  }
+  const ringReq = deck.reqs.find(r => r.id === focus) ?? live
   const showHome = narrow && view.home !== false && view.sub.kind === 'page' && typeof view.tab === 'number'
   const verification = folder ? await cached($, `${folder}/verification.md`) : null
   const allFindings = findingsOf(verification).sort((a, b) => severityRank(a.severity) - severityRank(b.severity))
   const needCall = (f: Finding) => f.needsDecision || !!f.disagreement
   const reviewNeeds = { total: allFindings.length, calls: allFindings.filter(needCall).length }
+  const band = bandOf($, live, lanes, undecidedOf(live, allFindings, picks))
 
   // Phase states for a REQ with no live state (a record): everything done.
   const phases = live?.phases ?? names.map((name, i) => ({ n: i + 1, name, state: 'done' as const }))
@@ -1090,16 +1488,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const Cell = ({ w, children }: { w: number; children?: unknown }) => <Box width={w} flexShrink={0}>{children as never}</Box>
   const dim = (s: string) => <Text dimColor>{s}</Text>
   const faint = (s: string) => <Text color={C.faint}>{s}</Text>
-  const rule = () => <Text color={C.faint}>{'─'.repeat(W)}</Text>
   /** A titled block: the title bold and dim, its count faint, the body two columns in. */
   const Sec = (title: string, count: string | null, ...children: unknown[]) => (
     <Box flexDirection="column" marginTop={1}>
-      <Text><Text bold color={C.dim}>{title}</Text>{count ? <Text color={C.faint}> · {count}</Text> : null}</Text>
+      <Text wrap="truncate-end"><Text bold color={C.dim}>{title}</Text>{count ? <Text color={C.faint}> · {count}</Text> : null}</Text>
       <Box flexDirection="column" paddingLeft={2}>{children as never}</Box>
     </Box>
   )
-  const glyphOf = (state: string) =>
-    state === 'done' ? { g: '✓', c: C.ok } : state === 'gate' ? { g: '●', c: C.amber } : state === 'now' ? { g: '○', c: C.link } : state === 'abort' ? { g: '×', c: C.red } : { g: '○', c: C.faint }
 
   /** A path as a link that opens the editor at a line; on a surface whose links are https-only, a button that runs `code -g`. */
   /** `key` is the caller's, unique to where the link stands (0.8.1: one path in two blocks no longer shares a key). */
@@ -1110,50 +1505,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return <Button key={`ref-${key}`} plain label={text}
       onPress={() => void $.process.run(['code', '-g', `${abs}:${line ?? 1}`], { timeoutMs: 8000 }).catch(() => {})} />
   }
-  /**
-   * A list row's path, clipped to `room`; while the pointer rests on it, a card above shows the whole
-   * path. A desktop's button clips its own label, so there the card is drawn for every path.
-   */
-  const pathCell = (scope: string, path: string, room: number) => {
-    const shown = clip(path, room)
-    return (
-      <Box key={`${scope}path-${pathKey(path)}`} flexGrow={1}>
-        <Box flexGrow={1} overflow="hidden">{ref(`${scope}${pathKey(path)}`, path, undefined, shown)}</Box>
-        {shown === path && isTerminal ? null : (
-          <Box position="absolute" top={-3} left={0} width={path.length + 4} display="none" hover={{ display: 'flex' }}
-            borderStyle="round" borderColor={C.faint} paddingX={1}>
-            <Text>{path}</Text>
-          </Box>
-        )}
-      </Box>
-    )
-  }
-  /** `+12 −3`, `new`, `deleted`; pressed, the file's diff (which marks it viewed). */
-  const diffCell = (scope: string, t: FlightTouched | null, path: string) => {
-    if (!t) return faint('—')
-    const body = t.status === '?' || (t.status === 'A' && !t.add) ? [<Text color={C.ok}>new</Text>]
-      : t.status === 'D' ? [<Text color={C.red}>deleted</Text>]
-      : [<Text color={C.ok}>+{t.add}</Text>, <Text> </Text>, <Text color={C.red}>−{t.del}</Text>]
-    return <Button key={`${scope}diff-${pathKey(path)}`} plain onPress={() => void openDiff($, reqId ?? '', path).catch(() => {})}>{body as never}</Button>
-  }
-  /** ◉ viewed (the blob still matches), ~ changed since, ○ not yet; pressed, toggles the mark. */
-  const viewedMark = (scope: string, path: string) => {
-    const k = pathKey(path)
-    const hash = g?.hashes[k]
-    const mark = marks?.[k]
-    const seen = !!mark && mark === hash
-    const stale = !!mark && !seen
-    return (
-      <Button key={`${scope}seen-${k}`} plain onPress={() => void (seen ? unmarkViewed($, reqId ?? '', path) : markViewed($, reqId ?? '', path, hash))}>
-        <Text color={seen ? C.ok : stale ? C.amber : C.faint}>{seen ? '◉' : stale ? '~' : '○'}</Text>
-      </Button>
-    )
-  }
-
   // ----- level 1: ✈ the in-flight REQs as chips, then history · settings · ⤢/⤡ · × -----
-  /** `REQ-sf-034` → `034`: what a chip keeps when narrow. */
-  const shortId = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id
-  const chipState = (s: FlightStripEntry) => (s.ended === 'cancelled' ? 'abort' : s.ended ? 'done' : s.waiting ? 'gate' : s.here ? 'now' : 'todo')
   /** Brings one of this plugin's elements into the band's window once the redraw that drew it has landed. */
   const scrollTo = (key: string) => $.clock.after(80, () => { void $.ui.scroll({ to: { key }, block: 'center' }).catch(() => {}) })
   /** The REQs in flight, by ID number; the one shown rides along even when it is not in flight (opened from history). */
@@ -1170,66 +1522,30 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     go('reqs')
     if (reqId) scrollTo(`reqs-${reqId}`)
   }
-  const level1 = () => {
-    const all = inFlightAll()
-    // A chip never shrinks (a squeezed chip wraps its label down the rows): as many as fit the width, the selected one
-    // always among them, then `+n more` — which opens the whole list.
-    const label = (s: FlightStripEntry) => (narrow ? shortId(s.id) : `${s.id} ${s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}`)
-    const room = W - 2 - (narrow ? 14 : 30) - (narrow ? 7 : 12) // ✈, the right-hand controls, the `+n more ▾` chip
-    const widthOf = (s: FlightStripEntry) => label(s).length + 4
-    const sel = Math.max(0, all.findIndex(s => s.id === reqId))
-    let start = 0
-    const fits = (from: number) => { let w = 0, n = 0; for (let i = from; i < all.length; i++) { w += widthOf(all[i] as FlightStripEntry); if (w > room && n > 0) break; n++ } return n }
-    while (start < sel && sel >= start + fits(start)) start++
-    const shown = all.slice(start, start + fits(start))
-    const hidden = all.length - shown.length
-    const onPhases = typeof view.tab === 'number'
-    const navOn = (t: 'history' | 'settings') => view.tab === t
-    const nav = (t: 'history' | 'settings') => () => {
-      if (navOn(t)) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab, true); return }
-      go(t)
-      if (t === 'history' && reqId) scrollTo(`hist-${reqId}`)
-    }
-    return (
-      <Box flexDirection="row" justifyContent="space-between">
-        <Box flexDirection="row" flexShrink={1} overflow="hidden">
-          <Box flexShrink={0} marginRight={1}>
-            <Button key="fly" plain onPress={flyNow}><Text color={C.v}>✈</Text></Button>
-          </Box>
-          {shown.map(s => {
-            const { g: glyph, c } = glyphOf(chipState(s))
-            const cur = onPhases && s.id === reqId
-            return (
-              <Box flexDirection="row" flexShrink={0} marginRight={1}>
-                <Button key={`strip-${s.id}`} plain dimColor={!cur} onPress={() => { if (s.here) pickReq(s.id) }}>
-                  <Text color={cur ? C.v : undefined} bold={cur}>{narrow ? shortId(s.id) : s.id}</Text>
-                  <Text color={c}> {glyph}</Text>
-                  {narrow ? null : <Text color={cur ? C.v : undefined}> {s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}</Text>}
-                </Button>
-              </Box>
-            )
-          })}
-          {hidden > 0 || view.tab === 'reqs' ? (
-            <Box flexShrink={0}>
-              <Button key="strip-more" plain dimColor={view.tab !== 'reqs'} onPress={toggleReqs}>
-                <Text color={view.tab === 'reqs' ? C.v : undefined}>{hidden > 0 ? `+${hidden}${narrow ? '' : ' more'}` : 'all'} {view.tab === 'reqs' ? '▴' : '▾'}</Text>
-              </Button>
-            </Box>
-          ) : null}
-          {all.length === 0 ? dim('nothing in flight') : null}
-        </Box>
-        <Box flexDirection="row" flexShrink={0}>
-          <Button key="tab-history" plain label={narrow ? 'h' : 'history'} dimColor={!navOn('history')} onPress={nav('history')} />
-          {faint(' · ')}
-          <Button key="tab-settings" plain label={narrow ? 's' : 'settings'} dimColor={!navOn('settings')} onPress={nav('settings')} />
-          {faint(' · ')}
-          <Button key="size" plain label={height === 'max' ? '⤡' : '⤢'} onPress={() => void setHeight($, height === 'max' ? 'open' : 'max').catch(() => {})} />
-          {faint(' · ')}
-          <Button key="collapse" plain label="×" onPress={() => void setHeight($, 'band').catch(() => {})} />
-        </Box>
-      </Box>
-    )
+  /** history and settings: open the tab, or back to the REQ's phases when it is already open. */
+  const navTo = (t: 'history' | 'settings') => {
+    if (view.tab === t) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab, true); return }
+    go(t)
+    if (t === 'history' && reqId) scrollTo(`hist-${reqId}`)
   }
+  /**
+   * The cockpit's head, the `band` surface at open and max: level 1 (✈, the chips, `+n more`, the ring, history ·
+   * settings · ⤢/⤡ · ×), then the phase tabs (`tabs`), the narrow list home (`list`) or a rule (null). Built, folded by
+   * the processor and drawn by the mapper (REQ-004, ADR-005); its rows go into the frame one by one.
+   */
+  const head = (phaseForm: 'tabs' | 'list' | null) => mapSurface(apply(emptyState(), buildBandHead({
+    ...band, pct: usagePct, compactAt: settings.compactAt,
+    height, width: W, narrow, strip: inFlightAll(), reqId, tab: view.tab,
+    phaseForm, current: tabN, onPage: view.sub.kind === 'page', statusLines,
+    // A status line is worked out only where one is drawn: each list-home row, and the tabs from 110 columns.
+    phases: phases.map(p => ({ n: p.n, name: p.name, state: p.state, status: phaseForm === 'list' || (phaseForm === 'tabs' && statusLines) ? statusOf(p.n, p.state) : '' })),
+  })).state.get(BAND_SURFACE), els, {
+    pressRing: () => void pressRing($, ringReq).catch(() => {}),
+    pick: pickReq, fly: flyNow, more: toggleReqs, nav: navTo,
+    size: () => void setHeight($, height === 'max' ? 'open' : 'max').catch(() => {}),
+    collapse: () => void setHeight($, 'band').catch(() => {}),
+    go: n => go(n as FlightTab),
+  }).nodes
 
   /** `+n more`, opened: every REQ in flight by ID number, the one shown marked; a row opens that REQ's phases. */
   const reqsPage = () => {
@@ -1273,11 +1589,12 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       verdict: card?.verdict ?? '',
     }
   }
-  const gateRounds = (c: PhaseCtx) => c.rounds.filter(r => r.decision !== 'predict' && r.decision !== 'summary')
+  /** The rounds that answered the gate: predict, summary and debrief are asks, never gate rounds. */
+  const gateRounds = (c: PhaseCtx) => c.rounds.filter(isGateRound)
   /** `2026-10-22T14:05…` or `2026-10-22 14:05` → `10-22 14:05`. */
   const when = (at: string) => { const m = /\d{4}-(\d\d-\d\d)[T ](\d\d:\d\d)/.exec(at); return m ? `${m[1]} ${m[2]}` : clip(at, 16) }
 
-  // ----- level 2, wide: the five phase tabs, each with its one-line status from 110 columns, then a rule -----
+  // ----- level 2: the five phase tabs, each with its one-line status from 110 columns (the head's PhaseStrip) -----
   const statusOf = (n: number, state: string) => {
     if (state === 'todo') {
       const prev = phases[n - 2]
@@ -1291,66 +1608,17 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       waiting: state === 'gate' && live?.waitingSince != null ? clock(now - live.waitingSince) : null,
     })
   }
-  const tabs = () => {
-    const cellW = Math.floor(W / 5)
-    return (
-      <Box flexDirection="column">
-        <Box flexDirection="row">
-          {phases.map(p => {
-            const { g: glyph, c } = glyphOf(p.state)
-            const sel = p.n === tabN && view.sub.kind === 'page'
-            return (
-              <Box width={cellW} flexShrink={0} paddingRight={2}>
-                <Button key={`tab-${p.n}`} plain dimColor={!sel} onPress={() => go(p.n as FlightTab)}>
-                  <Text color={sel ? C.v : undefined} underline={sel}>{p.n} {p.name}</Text>
-                  <Text color={c}> {glyph}</Text>
-                </Button>
-              </Box>
-            )
-          })}
-        </Box>
-        {statusLines ? (
-          <Box flexDirection="row">
-            {phases.map(p => (
-              <Box width={cellW} flexShrink={0} paddingRight={2}>
-                <Text color={p.n === tabN ? C.dim : C.faint} wrap="truncate">{statusOf(p.n, p.state) || ' '}</Text>
-              </Box>
-            ))}
-          </Box>
-        ) : null}
-        {rule()}
-      </Box>
-    )
-  }
 
-  // ----- level 2, narrow: the list home — one row per phase with its status line; the page opens in its place -----
-  const listHome = () => (
-    <Box flexDirection="column">
-      {phases.map(p => {
-        const { g: glyph, c } = glyphOf(p.state)
-        return (
-          <Box flexDirection="row">
-            <Cell w={14}>
-              <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
-                onPress={() => go(p.n as FlightTab)}>
-                <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
-              </Button>
-            </Cell>
-            <Cell w={2}><Text color={c}>{glyph}</Text></Cell>
-            <Text color={C.faint} wrap="truncate">{statusOf(p.n, p.state)}</Text>
-          </Box>
-        )
-      })}
-    </Box>
-  )
-
-  // ----- GATE: first on every page -----
+  // ----- the gate page: every row a one-row element, so its height is known by construction (D8) -----
+  /** One row of text the engine never wraps. */
+  const one = (s: unknown, color?: string) => <Text color={color} wrap="truncate-end">{s as never}</Text>
+  // ----- GATE: the line first on every page; the options last (design-system principle 3) -----
   /**
-   * The gate's options inline, `a: fix all (recommended)`, the recommended one in the accent; under them the
-   * consequence of the recommended one, then `[ ⟳ compact first ]` with the context fill. An option that takes
-   * an argument (`fix <ids>`, `revise <what>`) fills the prompt with its head for you to finish.
+   * The open gate's card as the render reads it (the builder lays it out, the GateCard adapter draws it), and `choose`,
+   * what pressing an option does (ctx.choose). An option that takes an argument (`fix <ids>`, `revise <what>`) fills
+   * the prompt with its head for you to finish.
    */
-  const gateCard = (c: PhaseCtx) => {
+  const gateOf = (c: PhaseCtx): { card: CardView; choose: (o: FlightOption) => void } | null => {
     if (!live) return null
     const { options, source } = optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase)
     const v = viewedOf(g, marks)
@@ -1369,80 +1637,36 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const choose = (o: FlightOption) => {
       if (dimAll || pending) return
       if (o.needsArg) { void $.prompt.fill({ text: `${optionHead(o.label)} `, mode: 'replace' }).catch(() => {}); return }
+      // A held typed approve goes first: nothing pressed may overtake it.
+      if (compacting) { $.ui.toast('still compacting — your held reply goes first'); return }
       const text = replyFor(o, null, c.n, viewedArg)
       void (async () => {
-        if (compactFirst && mode !== 'never') {
-          const res = await compactNow($, live)
-          if (!res.ok) { $.ui.toast(`not compacted — nothing sent${res.why ? ` (${clip(res.why, 60)})` : ''}`); return }
-          await update($, layoutA, l => ({ ...l, compactFirst: false })).catch(() => {}) // the reply goes out regardless
+        if (await read($, pendingA)) return // a reply already on its way: one click, one reply
+        // The toggle, or auto compact on an approve. A failed compaction never holds the reply back.
+        if ((compactFirst && mode !== 'never') || autoCompactApplies(settings, usagePct, o.label, c.n)) {
+          const compacted = await compactThenSend($, live, { text, options, via: 'pane' })
+          if (compacted && compactFirst) await update($, layoutA, l => ({ ...l, compactFirst: false })).catch(() => {})
+          return
         }
         await sendReply($, live, text, options)
       })().catch(() => {})
     }
-    const recI = Math.max(0, options.findIndex(o => o.recommended))
-    const shownCons = options[recI]
-    return (
-      <Box flexDirection="column" paddingLeft={2}>
-        {summary ? <Text wrap="wrap">{plainMd(summary)}</Text> : null}
-        {options.length === 0 ? dim('no options captured — reply in the prompt (approve · revise <what> · abort)') : (
-          <Box flexDirection="row" flexWrap="wrap">
-            {options.map((o, i) => {
-              const hotkey = gateOnScreen ? OPTION_KEYS[i] : undefined
-              // Keyed by the option's head (its identity at this gate, not its changing text); a head two options share gets its place.
-              const head = optionHead(o.label)
-              const optKey = options.findIndex(x => optionHead(x.label) === head) === i ? `opt-${head}` : `opt-${head}-${i}`
-              return (
-                <Box marginRight={2} flexShrink={0}>
-                  <Button key={optKey} plain {...(hotkey ? { hotkey } : {})} dimColor={dimAll || !!pending} onPress={() => choose(o)}>
-                    <Text color={o.recommended ? C.v : undefined}>{o.label}{o.recommended ? ' (recommended)' : ''}</Text>
-                  </Button>
-                </Box>
-              )
-            })}
-          </Box>
-        )}
-        {shownCons?.consequence ? <Text color={C.dim} wrap="truncate"><Text color={C.faint}>{gateOnScreen && OPTION_KEYS[recI] ? `${OPTION_KEYS[recI]} ` : ''}→</Text> {shownCons.consequence}</Text> : null}
-        {source === 'standard' ? faint('the phase’s standard options — this gate’s marker lists none') : null}
-        {mode !== 'never' && options.length ? (
-          <Box flexDirection="row" flexWrap="wrap">
-            <Button key="compact-first" plain dimColor={dimAll || (mode === 'suggest' && !hotCtx && !compactFirst)}
-              onPress={() => void update($, layoutA, l => ({ ...l, compactFirst: !l.compactFirst })).catch(() => {})}>
-              <Text color={C.faint}>[</Text><Text color={compactFirst ? C.v : undefined}>⟳ compact first</Text><Text color={C.faint}>]</Text>
-            </Button>
-            <Text color={C.faint}>
-              {'  '}{pct !== null ? <Text>context <Text color={hotCtx ? C.amber : undefined}>{Math.round(pct)}%</Text> · </Text> : null}
-              {mode === 'suggest' && hotCtx ? 'compacting first is suggested; ' : ''}compacting keeps the gate decision and open finding IDs{busy ? ' · Claude is working' : ''}
-            </Text>
-          </Box>
-        ) : null}
-      </Box>
-    )
+    return { card: { options, source, summary, mode, pct, hotCtx, compactFirst, busy, pending: !!pending, hotkeys: gateOnScreen }, choose }
   }
 
-  /** The GATE line — awaiting, sent, cleared, in progress or not reached — and, at an open gate, its card. */
-  const gateBlock = (c: PhaseCtx) => {
+  /** The GATE line — awaiting, sent, cleared, in progress or not reached: its glyph, tone and text (the GateCard adapter draws it). */
+  const gateLineOf = (c: PhaseCtx): GateLineView => {
     const st_ = c.p?.state ?? 'todo'
     const rounds = gateRounds(c)
     const last = rounds[rounds.length - 1]
-    const line = (glyph: string, color: string, text: string) => (
-      <Text wrap="truncate"><Text bold>GATE</Text> <Text color={color}>{glyph}</Text> <Text color={st_ === 'gate' ? undefined : C.dim}>{text}</Text></Text>
-    )
+    const line = (glyph: string, color: string, text: string): GateLineView => ({ glyph, color, text, current: st_ === 'gate' })
     if (st_ === 'gate' && live) {
       if (pending?.req === live.id) {
         const v = viewedOf(g, marks)
-        return (
-          <Box flexDirection="column">
-            {line('✓', C.ok, `sent${(c.n === 3 || c.n === 4) && v.m ? ` · viewed ${v.n}/${v.m}` : ''}`)}
-            <Box paddingLeft={2}>{dim('Sent to Claude. The flightdeck reopens at the next gate for this REQ.')}</Box>
-          </Box>
-        )
+        const working = !busy && lanes.some(l => l.endedAt === null && (l.req === live.id || l.req === null))
+        return line('✓', C.ok, `sent${last ? ` · ${last.decision}` : ''} — round ${Math.max(rounds.length, 1)} ${working ? 'working' : 'in progress'} · ${clock(now - pending.at)}${(c.n === 3 || c.n === 4) && v.m ? ` · viewed ${v.n}/${v.m}` : ''}`)
       }
-      return (
-        <Box flexDirection="column">
-          {line('●', C.amber, `awaiting — ${c.phase} · round ${rounds.length + 1}${live.waitingSince != null ? ` · ${clock(now - live.waitingSince)}` : ''}`)}
-          {gateCard(c)}
-        </Box>
-      )
+      return line('●', C.amber, `awaiting — ${c.phase} · round ${rounds.length + 1}${live.waitingSince != null ? ` · ${clock(now - live.waitingSince)}` : ''}`)
     }
     if (st_ === 'done') return line('✓', C.ok, last ? `cleared · ${last.decision} · round ${rounds.length}${last.at ? ` · ${when(last.at)}` : ''}${last.viewed ? ` · viewed ${last.viewed}` : ''}` : 'cleared')
     if (st_ === 'now') return line('○', C.link, `in progress — ${c.phase}${live ? ` · ${clock(now - live.phaseSince)}` : ''}`)
@@ -1450,245 +1674,81 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return line('○', C.faint, prev ? `not reached — opens after ${prev} clears` : 'not reached')
   }
 
-  /** While a phase is in progress: the agents flying for it, what each is doing. */
-  const soFar = (c: PhaseCtx) => {
+  /** While a phase is in progress: the agents flying for it, what each is doing (the builder's SO FAR, AgentCard compact). */
+  const soOf = (c: PhaseCtx) => {
     const flying = lanes.filter(l => l.req === reqId && l.endedAt === null && (l.phase === c.phase || live?.phase === c.n))
     const tasks = live?.tasks ?? []
-    const done = tasks.filter(t => isLanded(t.status)).length
-    if (!flying.length && !(c.n === 3 && tasks.length)) return null
-    return Sec('SO FAR', c.n === 3 && tasks.length ? `${done}/${tasks.length} tasks` : null,
-      ...flying.map(l => (
-        <Text wrap="truncate"><Text color={C.link}>{spinFrame(now)}</Text> {l.agent}{l.task ? ` · ${l.task}` : ''} <Text color={C.faint}>· {clock(now - l.startedAt)} ·</Text> {l.doing}</Text>
-      )),
-      flying.length ? null : dim('no agent flying right now'))
-  }
-
-  // ----- the five pages -----
-
-  const acRows = (rows: { text: string }[]) => rows.map((r, i) => (
-    <Box flexDirection="row"><Cell w={2}>{faint('·')}</Cell><Cell w={3}>{faint(String(i + 1))}</Cell><Box flexGrow={1}><Text wrap="wrap">{criterionTitle(r.text)}</Text></Box></Box>
-  ))
-
-  const specPage = async (c: PhaseCtx) => {
-    const md = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug.md' : 'requirement.md'}`) : null
-    const ac = acceptanceOf(md)
-    const beh = behaviourOf(md)
-    const behRow = (label: string, lines: string[]) => lines.length ? (
-      <Box flexDirection="row"><Cell w={7}>{faint(label)}</Cell><Box flexGrow={1} flexDirection="column">{lines.map(l => <Text wrap="wrap">{plainMd(l)}</Text>)}</Box></Box>
-    ) : null
-    return [
-      beh.today.length || beh.after.length ? Sec('BEHAVIOUR', null, behRow('today', beh.today), behRow('after', beh.after)) : null,
-      Sec('ACCEPTANCE CRITERIA', String(ac.length), ac.length ? acRows(ac) : dim(md ? 'none written' : 'no requirement on disk yet')),
-    ]
-  }
-
-  const architectPage = async (c: PhaseCtx) => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const tiers = tiersOf(tasks)
-    const predict = roundOf(c.t.rounds, 'predict')
-    const approach = (sectionOf(arch ?? '', 'Approach') ?? sectionOf(arch ?? '', 'Overview') ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).map(plainMd).join(' ')
-    const said = Sec('YOU SAID', null, predict ? <Text wrap="wrap">{predict}</Text> : dim('nothing captured — the predict ask was skipped or answered elsewhere'))
-    const found = Sec('CLAUDE FOUND', null, approach ? <Text wrap="wrap">{clip(approach, 600)}</Text> : dim(arch ? 'no Approach section' : 'no architecture on disk yet'))
-    return [
-      narrow ? [said, found] : (
-        <Box flexDirection="row">
-          <Box width={Math.floor(W / 2) - 2} flexShrink={0} marginRight={3} flexDirection="column">{said}</Box>
-          <Box flexGrow={1} flexDirection="column">{found}</Box>
-        </Box>
-      ),
-      Sec('TASKS', tasks.length ? `${tasks.length} · ${tiers.length} tier${tiers.length === 1 ? '' : 's'}${tiers.some(t => t.length > 1) ? ` · ${Math.max(...tiers.map(t => t.length))} parallel lanes` : ''}` : '0',
-        tasks.length === 0 ? dim('no task files yet') : null,
-        ...rails(tiers).map(r => {
-          const status = live?.tasks.find(t => t.id === r.task.id)?.status ?? r.task.status
-          const tone = isLanded(status) ? C.ok : /fail|block/.test(status) ? C.red : /progress/.test(status) ? C.link : C.faint
-          return (
-            <Box flexDirection="row">
-              <Cell w={7}>{faint(r.rail)}</Cell>
-              <Cell w={10}><Button key={`task-${r.task.id}`} plain onPress={() => sub({ kind: 'doc', path: `${folder}/tasks/${r.task.id}.md`, title: r.task.id })}><Text color={tone}>{r.task.id}</Text></Button></Cell>
-              <Box flexGrow={1}><Text wrap="truncate">{plainMd(r.task.title || r.task.goal)}</Text></Box>
-            </Box>
-          )
-        })),
-    ]
-  }
-
-  /** `TASK-003` → `T3`. */
-  const tShort = (id: string) => `T${Number(/(\d+)$/.exec(id)?.[1] ?? 0) || id}`
-
-  const implementPage = async () => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const rows = planVsActual(blastRadius(arch), tasks, g?.touched ?? []).filter(r => r.touched)
-    const v = viewedOf(g, marks)
-    const fit = Math.max(0, Math.floor((W - 2 - 3 - 28 - 12) / 4))
-    const cols = tasks.slice(0, fit)
-    const sorted = rows.slice().sort((a, b) => (a.tasks.length ? 0 : 1) - (b.tasks.length ? 0 : 1) || (a.tasks[0] ?? '').localeCompare(b.tasks[0] ?? '') || a.path.localeCompare(b.path))
-    return [
-      Sec('FILES', `${tasks.length} task${tasks.length === 1 ? '' : 's'} · ${rows.length} file${rows.length === 1 ? '' : 's'} · viewed ${v.n}/${v.m}${v.stale.length ? ` · ${v.stale.length} changed since viewed` : ''}`,
-        g && g.checkedOut === false ? <Text color={C.amber}>committed only — {g.tip} is not checked out here</Text> : null,
-        !g ? dim('asking git…') : g.error ? <Text color={C.red}>{g.error}</Text> : rows.length === 0 ? dim('the tree matches the base') : (
-          <Box flexDirection="row">
-            <Cell w={3}><Text> </Text></Cell>
-            <Box flexGrow={1}>{faint('file')}</Box>
-            {cols.map(t => <Cell w={4}>{faint(tShort(t.id))}</Cell>)}
-            <Cell w={12}>{faint('diff')}</Cell>
-          </Box>
-        ),
-        ...sorted.map(r => (
-          <Box flexDirection="row">
-            <Cell w={3}>{viewedMark('', r.path)}</Cell>
-            {pathCell('files-', r.path, W - 20 - cols.length * 4)}
-            {cols.map(t => <Cell w={4}><Text color={r.tasks.includes(t.id) ? C.link : C.faint}>{r.tasks.includes(t.id) ? '●' : '·'}</Text></Cell>)}
-            <Cell w={12}>{diffCell('', r.touched, r.path)}</Cell>
-          </Box>
-        )),
-        rows.length ? faint(`◉ viewed  ○ not yet  ~ changed since${tasks.length > cols.length ? ` · ${tasks.length - cols.length} more task columns at a wider width` : ''}`) : null),
-    ]
-  }
-
-  const reviewPage = async (c: PhaseCtx) => {
-    const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const rows = planVsActual(blastRadius(arch), tasks, g?.touched ?? [])
-    const ac = acCheckOf(verification)
-    const met = ac.filter(a => a.status === 'pass').length
-    const reply = (() => {
-      const by: Record<string, string[]> = { fix: [], accept: [], defer: [] }
-      for (const [id, d] of Object.entries(picks)) by[d]?.push(id)
-      return ['fix', 'accept', 'defer'].filter(k => by[k]?.length).map(k => `${k} ${by[k]?.join(',')}`).join(' · ')
-    })()
-    const setPick = (id: string, cur: string | undefined) =>
-      void update($, picksA, p => ({ ...p, [reqId ?? '']: { ...(p[reqId ?? ''] ?? {}), [id]: (cur === 'fix' ? 'accept' : cur === 'accept' ? 'defer' : 'fix') as 'fix' | 'accept' | 'defer' } }))
-    const sevTone = (s: string) => (/crit|major/.test(s) ? C.red : /minor/.test(s) ? C.amber : C.faint)
-    const wW = Math.min(26, Math.floor(W * 0.24))
-    const ordered = [...allFindings.filter(needCall), ...allFindings.filter(f => !needCall(f))]
-    const findingRow = (f: Finding) => {
-      const m = /^(.*?):(\d+)/.exec(f.where)
-      const where = f.where ? (m ? ref(`find-${f.id}`, m[1] ?? f.where, Number(m[2]), clip(f.where, wW - 2)) : ref(`find-${f.id}`, f.where, undefined, clip(f.where, wW - 2))) : faint('—')
-      const picked = picks[f.id]
-      const pickLabel = picked ?? (needCall(f) ? 'call' : 'fix')
-      const pickBtn = (
-        <Button key={`pick-${f.id}`} plain onPress={() => setPick(f.id, picked)}>
-          <Text color={C.faint}>[</Text><Text color={!picked && needCall(f) ? C.amber : picked ? undefined : C.dim}>{pickLabel} ▾</Text><Text color={C.faint}>]</Text>
-        </Button>
-      )
-      const text = (
-        <Box flexDirection="column" flexGrow={1}>
-          <Text wrap="wrap">{plainMd(f.text)}</Text>
-          {f.disagreement ? <Text color={C.amber} wrap="wrap">split: {f.disagreement}</Text> : null}
-        </Box>
-      )
-      return narrow ? (
-        <Box flexDirection="column">
-          <Box flexDirection="row">
-            <Cell w={4}><Text color={sevTone(f.severity)}>{f.id}</Text></Cell>
-            <Cell w={8}>{faint(clip(f.severity, 7))}</Cell>
-            <Box flexGrow={1} overflow="hidden">{where}</Box>
-            <Cell w={10}>{pickBtn}</Cell>
-          </Box>
-          <Box paddingLeft={12}>{text}</Box>
-        </Box>
-      ) : (
-        <Box flexDirection="row">
-          <Cell w={5}><Text color={sevTone(f.severity)}>{f.id}</Text></Cell>
-          <Cell w={9}>{faint(clip(f.severity, 8))}</Cell>
-          <Cell w={wW}>{where}</Cell>
-          {text}
-          <Cell w={11}><Box paddingLeft={1}>{pickBtn}</Box></Cell>
-        </Box>
-      )
+    return {
+      n: c.n, tasks: { done: tasks.filter(t => isLanded(t.status)).length, total: tasks.length },
+      lanes: flying.map(l => ({ spin: spinFrame(now), num: laneNo(places, l.id), agent: l.agent, task: l.task ?? '', clock: clock(now - l.startedAt), doing: l.doing })),
     }
-    const planned = rows.filter(r => r.planned).length, touched = rows.filter(r => r.touched).length
-    const surprises = rows.filter(r => r.planned !== !!r.touched).length
-    return [
-      Sec('FINDINGS', String(allFindings.length),
-        allFindings.length === 0 ? dim(verification ? 'no findings table yet' : 'no verification.md yet') : (
-          narrow ? null : (
-            <Box flexDirection="row">
-              <Cell w={5}>{faint('id')}</Cell><Cell w={9}>{faint('sev')}</Cell><Cell w={wW}>{faint('where')}</Cell>
-              <Box flexGrow={1}>{faint('finding · disagreement')}</Box><Cell w={11}><Box paddingLeft={1}>{faint('pick')}</Box></Cell>
-            </Box>
-          )
-        ),
-        ...ordered.map(findingRow),
-        reply ? (
-          <Box flexDirection="row" marginTop={1}>
-            <Button key="compose" plain hotkey={KEYS.compose} label={`send “${clip(reply, 48)}”`} dimColor={!!pending || busy || c.p?.state !== 'gate'}
-              onPress={() => {
-                if (!live || pending || busy || c.p?.state !== 'gate') { void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}); return }
-                const v = viewedOf(g, marks)
-                void sendReply($, live, `${reply}${trailerFor(c.n, v.m > 0 ? { n: v.n, m: v.m } : null)}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
-              }} />
-            <Text>  </Text>
-            <Button key="compose-edit" plain dimColor label="edit first" onPress={() => void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {})} />
-          </Box>
-        ) : null),
-      Sec('ACCEPTANCE CRITERIA', ac.length ? `${met}/${ac.length} met` : '0',
-        ac.length === 0 ? dim('no acceptance check in verification.md yet') : null,
-        ...ac.map((a, i) => {
-          const glyph = a.status === 'pass' ? '✓' : a.status === 'fail' ? '✗' : a.status === 'partial' ? '◐' : '○'
-          const tone = a.status === 'pass' ? C.ok : a.status === 'fail' ? C.red : a.status === 'partial' ? C.amber : C.faint
-          return (
-            <Box flexDirection="row">
-              <Cell w={2}><Text color={tone}>{glyph}</Text></Cell><Cell w={3}>{faint(String(i + 1))}</Cell>
-              <Box flexGrow={1}><Text wrap="wrap">{criterionTitle(a.text)}{a.status !== 'pass' && a.evidence ? <Text color={a.status === 'fail' ? C.red : C.amber}> · {a.evidence}</Text> : null}</Text></Box>
-            </Box>
-          )
-        })),
-      planBlock(rows, `${planned} planned · ${touched} touched${g?.baseName ? ` · vs ${g.baseName}` : ''}${surprises ? ` · ${surprises} surprise${surprises > 1 ? 's' : ''}` : ''}`),
-    ]
   }
 
-  /** Plan vs actual: one row per file the plan names or the tree changed; a file nobody planned, or planned and untouched, is a surprise. */
-  const planBlock = (rows: PlanRow[], count: string) => Sec('PLAN VS ACTUAL', count,
-    g && g.checkedOut === false ? <Text color={C.amber}>committed only — {g.tip} is not checked out here</Text> : null,
-    !g ? dim('asking git…') : g.error ? <Text color={C.red}>{g.error}</Text> : rows.length === 0 ? dim('nothing planned and nothing changed') : (
-      <Box flexDirection="row"><Cell w={3}><Text> </Text></Cell><Box flexGrow={1}>{faint('file')}</Box><Cell w={12}>{faint('plan')}</Cell><Cell w={12}>{faint('diff')}</Cell></Box>
-    ),
-    ...rows.map(r => (
-      <Box flexDirection="row">
-        <Cell w={3}>{r.touched ? viewedMark('plan-', r.path) : faint(' ')}</Cell>
-        {pathCell('plan-', r.path, W - 32)}
-        <Cell w={12}><Text color={r.planned && r.touched ? C.faint : C.amber}>{!r.planned ? 'surprise' : !r.touched ? 'not touched' : 'planned'}</Text></Cell>
-        <Cell w={12}>{diffCell('plan-', r.touched, r.path)}</Cell>
-      </Box>
-    )))
+  /** YOU SAID: the predict ask's answer from the vault trail (`c.rounds`; the mod's own store only where the vault has none). */
+  const predictText = (c: PhaseCtx): { text: string; tone?: string } => {
+    const p = roundOf(c.rounds, 'predict')
+    if (!p) return { text: 'nothing captured — the predict ask was skipped or answered elsewhere', tone: C.dim }
+    if (/^unsure\b/i.test(p)) return { text: 'couldn’t guess yet', tone: C.dim }
+    if (/^skip\b/i.test(p)) return { text: 'skipped — straight to the design', tone: C.dim }
+    return { text: p }
+  }
 
-  const shipPage = async () => {
+  /** Plan vs actual for the REQ: what the ship tab and the story count changed files and +/- from. */
+  const changedRows = async (): Promise<PlanRow[]> => {
     const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
-    const tasks = await tasksOf($, folder)
-    const rows = planVsActual(blastRadius(arch), tasks, g?.touched ?? [])
+    return planVsActual(blastRadius(arch), await tasksOf($, folder), g?.touched ?? [])
+  }
+  /** debrief.md, parsed; null when the REQ has none (a BUG never has one). */
+  const debriefOf = async (): Promise<{ md: string; d: Debrief } | null> => {
+    const md = folder && kind === 'req' ? await cached($, `${folder}/debrief.md`) : null
+    return md === null ? null : { md, d: parseDebrief(md) }
+  }
+  /** The ship round where /wrapup records your own summary (`--decision summary`); a skip is none. */
+  const yourSummary = () => { const s = roundOf(ctxOf(5).rounds, 'summary'); return s && !/^skip\b/i.test(s) ? s : null }
+
+  /** The phase's evidence as the vault and git give it; the builder lays it out (surfaces.ts) and the mapper draws it. */
+  const archOf = async () => (folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null)
+  const evidenceOf = async (c: PhaseCtx): Promise<EvidenceView> => {
+    if (c.n === 1) {
+      const md = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug.md' : 'requirement.md'}`) : null
+      return { n: 1, hasMd: !!md, ac: acceptanceOf(md), beh: behaviourOf(md) }
+    }
+    if (c.n === 2) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      const approach = (sectionOf(arch ?? '', 'Approach') ?? sectionOf(arch ?? '', 'Overview') ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).map(plainMd).join(' ')
+      const status: Record<string, string> = {} // a task's live status, the first the REQ lists for it
+      for (const t of live?.tasks ?? []) if (!Object.hasOwn(status, t.id)) status[t.id] = t.status
+      return { n: 2, hasArch: !!arch, approach, predict: predictText(c), tasks, status, folder }
+    }
+    if (c.n === 3) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      return { n: 3, rows: planVsActual(blastRadius(arch), tasks, g?.touched ?? []).filter(r => r.touched), tasks, viewed: viewedOf(g, marks) }
+    }
+    if (c.n === 4) {
+      const arch = await archOf()
+      const tasks = await tasksOf($, folder)
+      return {
+        n: 4, findings: allFindings, picks, hasVerification: !!verification, ac: acCheckOf(verification), rows: planVsActual(blastRadius(arch), tasks, g?.touched ?? []),
+        composeDim: !!pending || busy || c.p?.state !== 'gate', composeKey: KEYS.compose,
+      }
+    }
+    const rows = await changedRows()
     const commits = folder ? await cached($, `${folder}/commits-draft.md`) : null
     const pr = folder ? await cached($, `${folder}/${kind === 'bug' ? 'bug-fix-pr-draft.md' : 'pr-draft.md'}`) : null
     const checklistMd = folder ? await cached($, `${folder}/merge-checklist.md`) : null
-    const cons = consequences(commits, pr, checklistMd, g?.branch ?? st?.branch ?? null, rows)
-    const touched = rows.filter(r => r.touched).sort((a, b) => ((b.touched?.add ?? 0) + (b.touched?.del ?? 0)) - ((a.touched?.add ?? 0) + (a.touched?.del ?? 0)))
-    const adds = touched.reduce((a, r) => a + (r.touched?.add ?? 0), 0), dels = touched.reduce((a, r) => a + (r.touched?.del ?? 0), 0)
-    const maxN = Math.max(1, ...touched.map(r => (r.touched?.add ?? 0) + (r.touched?.del ?? 0)))
-    const barW = Math.min(22, Math.max(8, Math.floor(W * 0.2)))
-    const plusMinus = (a: number, d: number) => {
-      const t = Math.max(a + d > 0 ? 1 : 0, Math.round(((a + d) / maxN) * barW))
-      const p = a + d ? Math.round((t * a) / (a + d)) : 0
-      return <Text><Text color={C.ok}>{'+'.repeat(p)}</Text><Text color={C.red}>{'-'.repeat(t - p)}</Text></Text>
-    }
-    return [
-      Sec('WHAT APPROVING SETS IN MOTION', null,
-        cons.length === 0 ? dim('no drafts on disk yet — wrapup writes commits-draft.md, pr-draft.md and merge-checklist.md') : null,
-        ...cons.map((x, i) => (
-          <Box flexDirection="row"><Cell w={3}>{faint(String(i + 1))}</Cell><Box flexGrow={1}><Text color={x.tone === 'warn' ? C.amber : undefined} wrap="wrap">{x.text}</Text></Box></Box>
-        ))),
-      Sec('DIFFSTAT', `${touched.length} file${touched.length === 1 ? '' : 's'} · +${adds} −${dels}${g?.baseName ? ` · vs ${g.baseName}` : ''}`,
-        touched.length === 0 ? dim(g ? 'the tree matches the base' : 'asking git…') : null,
-        ...touched.map(r => (
-          <Box flexDirection="row">
-            <Box flexGrow={1} overflow="hidden">{ref(`stat-${pathKey(r.path)}`, r.path, undefined, clip(r.path, W - barW - 12))}</Box>
-            <Cell w={6}>{faint(String((r.touched?.add ?? 0) + (r.touched?.del ?? 0)))}</Cell>
-            <Cell w={barW}><Button key={`bar-${pathKey(r.path)}`} plain onPress={() => void openDiff($, reqId ?? '', r.path).catch(() => {})}>{plusMinus(r.touched?.add ?? 0, r.touched?.del ?? 0)}</Button></Cell>
-          </Box>
-        ))),
-    ]
+    return { n: 5, rows, cons: consequences(commits, pr, checklistMd, g?.branch ?? st?.branch ?? null, rows) }
   }
+
+  // ----- the story: debrief.md as the gate body (D6), on the tab of the gate it was written for -----
+  const foldAt = Math.max(STATUS_AT, settings.narrowAt || NARROW_AT)
+  /** ≥110 the Debrief board (an 18-column label gutter); below, the DebriefNarrow board (one section unfolded). */
+  const wideStory = e.props.bodyColumns >= foldAt
+  const storyW = wideStory ? W - DEBRIEF_GUTTER : W - 2
+  lastBodyColumns = e.props.bodyColumns // scan() draws mermaid at the width this draw used (a module variable, never state)
+  /** The fence's drawing from scan(), read only: lines, `missing` / `failed`, or undefined while not drawn yet. */
+  const artOf: ArtOf = src => mermaidCache.get(`${storyW}:${src}`)
 
   const phasePage = async (n: number) => {
     if (!reqId) return <Text dimColor>Not flying a REQ in this session. Name one (`/proceed REQ-042`), or pick one under history.</Text>
@@ -1696,42 +1756,117 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const state = c.p?.state ?? 'todo'
     if (state === 'todo') {
       const prev = names[n - 2]
-      return (
-        <Box flexDirection="column">
-          {gateBlock(c)}
-          <Box marginTop={1} paddingLeft={2}>{dim(prev ? `Nothing to review yet. This page fills in when ${prev} clears.` : 'Nothing to review yet.')}</Box>
-        </Box>
-      )
+      const todo = buildTodoPage({ reqId, n, kind, line: gateLineOf(c), note: prev ? `Nothing to review yet. This page fills in when ${prev} clears.` : 'Nothing to review yet.' })
+      return mapSurface(apply(emptyState(), todo.message).state.get(todo.surfaceId), els, {}).nodes[0] ?? null
     }
-    if (height === 'open') {
-      // The summary: GATE (and what is flying). ⤢ — or this line — adds the phase's evidence, and the band scrolls.
-      const blocks = ['BEHAVIOUR · ACCEPTANCE CRITERIA', 'YOU SAID · CLAUDE FOUND · TASKS', 'FILES', 'FINDINGS · ACCEPTANCE CRITERIA · PLAN VS ACTUAL', 'WHAT APPROVING SETS IN MOTION · DIFFSTAT'][n - 1] ?? ''
-      return (
-        <Box flexDirection="column">
-          {gateBlock(c)}
-          {state === 'now' ? soFar(c) : null}
-          <Box marginTop={1} paddingLeft={2}>
-            <Button key="evidence" plain dimColor onPress={() => void setHeight($, 'max').catch(() => {})}>
-              <Text color={C.faint}>⤢ </Text><Text>{blocks}</Text>
-            </Button>
+    // The story: shown only on the tab of the gate it was written for (a 0.10.0 head without `gate:` is the ship's).
+    const got = await debriefOf()
+    const d = got?.d ?? null
+    const hd = d?.head ?? null
+    const storyGate = d ? gateNumber(hd?.gate ?? 'ship') ?? 5 : null
+    const storyHere = !!d && storyGate === n
+    const storyKey = `${reqId}:${d ? STORY_GATES[(storyGate ?? 5) - 1] : 'none'}`
+    const defaultOpen = (labels: string[]) => (wideStory ? [] : labels.slice(0, 1))
+    const isOpenGate = state === 'gate' && !!live
+
+    // The fixed parts, top to bottom: the chrome above the page, the GATE line, SO FAR, the story's head and hints.
+    const chrome = narrow ? 3 : 2 + (statusLines ? 1 : 0) + 1
+    const so = state === 'now' ? soOf(c) : null
+    const fixedTop: unknown[] = []
+    const noted = { done: false }
+    let secs: StorySec[] = []
+    if (storyHere && d) {
+      const rowsAll = await changedRows()
+      secs = storySections(d, n, rowsAll, noted, { W, wideStory, storyW, foldAt, art: artOf }, n === 5 ? yourSummary() : null)
+      const labels = secs.map(s => s.label)
+      const missing = DEBRIEF_LABELS.length - labels.length
+      fixedTop.push(
+        <Box flexDirection="row" justifyContent="space-between">
+          <Box flexShrink={1} overflow="hidden">
+            <Text wrap="truncate-end"><Text bold color="permission">STORY</Text><Text color={C.dim}>{hd ? ` · for: ${hd.forWho}${hd.why ? ` — ${hd.why}` : ''}` : ' · debrief.md has no opening line saying who it is for — run /debrief'}</Text></Text>
           </Box>
-        </Box>
+          {hd ? <Box flexShrink={0} marginLeft={2}><Text><Text color={DEBRIEF_READER_TONE[hd.reader]}>{hd.reader}</Text><Text color={C.dim}> reader → {DEBRIEF_DEPTH[hd.reader]}</Text></Text></Box> : null}
+        </Box>,
+        ...d.before.map(l => one(l, C.dim)),
+        labels.length === 0 ? one('debrief.md has none of the eight sections yet — run /debrief', C.dim)
+          : missing ? one(`${labels.length} of ${DEBRIEF_LABELS.length} sections · run /debrief to write the rest`, C.dim) : null,
       )
+    } else if (d && kind === 'req') {
+      const gn = storyGate ?? 5
+      fixedTop.push(
+        <Button key="story-tab" plain onPress={() => go(gn as FlightTab)}>
+          <Text color={C.faint} wrap="truncate-end">story written at {STORY_GATES[gn - 1]} — tab {gn}</Text>
+        </Button>,
+      )
+    } else if (!d && kind === 'req' && live?.phase === n && isOpenGate) {
+      fixedTop.push(one(NO_DEBRIEF, C.dim))
     }
-    const evidence = n === 1 ? await specPage(c) : n === 2 ? await architectPage(c) : n === 3 ? await implementPage() : n === 4 ? await reviewPage(c) : await shipPage()
-    return (
-      <Box flexDirection="column">
-        {gateBlock(c)}
-        {state === 'now' ? soFar(c) : null}
-        {evidence as never}
+    const top = fixedTop.filter(x => x !== null && x !== undefined)
+    const pins = view.story?.key === storyKey ? view.story.open : defaultOpen(secs.map(s => s.label))
+    const setPins = (open: string[]) => void setView($, v => ({ ...v, story: { key: storyKey, open } }))
+    const unfold = (key: string) => setPins(!wideStory && !key.startsWith('block:') ? [...pins.filter(k => k.startsWith('block:') || k === STORY_ALL), key] : [...pins.filter(k => k !== key), key])
+    const fold = (key: string) => setPins(pins.filter(k => k !== key))
+
+    // The evidence (max only), laid out and folded to fit by the builder, then the options, last.
+    const evidence = height === 'max' ? await evidenceOf(c) : null
+    const evidenceNames = ['BEHAVIOUR · ACCEPTANCE CRITERIA', 'YOU SAID · CLAUDE FOUND · TASKS', 'FILES', 'FINDINGS · ACCEPTANCE CRITERIA · PLAN VS ACTUAL',
+      'WHAT APPROVING SETS IN MOTION · DIFFSTAT'][n - 1] ?? ''
+    const openRow = height === 'open' ? (
+      <Box paddingLeft={2}>
+        <Button key="evidence" plain dimColor onPress={() => void setHeight($, 'max').catch(() => {})}>
+          <Text color={C.faint}>⤢ </Text><Text wrap="truncate-end">{storyHere && secs.length > 1 ? 'the story · ' : ''}{evidenceNames}</Text>
+        </Button>
       </Box>
-    )
+    ) : null
+    const sent = isOpenGate && pending?.req === live?.id
+    const budget = e.props.scroll?.bodyRows ?? Math.max(1, e.props.maxRows - 1)
+    // The card's facts and its press; the builder counts its rows and its floor rule says which height is drawn (ADV-004).
+    const gate = isOpenGate && !sent ? gateOf(c) : null
+    // The model's note (REQ-004 TASK-009), at max below the evidence: only what aside.ts lets through for this gate's marker.
+    const asideAt = isOpenGate && live && height === 'max' ? (await read($, asideA))[live.id] : undefined
+    const aside = asideAt && live
+      ? buildAside(checkAside(asideAt, { reqId: live.id, marker: asideAt.marker, markerAt: live.waitingSince ?? Number.NaN }), { reqId: live.id, width: W, terminal: isTerminal })
+      : null
+    const page = buildPage({
+      reqId, n, kind, line: gateLineOf(c), gate: isOpenGate, height, width: W, narrow, wideStory, storyW, foldAt, twoCols: e.props.bodyColumns >= STATUS_AT,
+      terminal: isTerminal, now, git: g, marks, budget, chromeRows: chrome + 1, topRows: top.length, storyHere, openRow: openRow !== null, sent,
+      card: gate?.card ?? null,
+      secs, pins, so, evidence, aside: aside?.slot ?? null,
+    })
+    const { collapsed } = page.fold
+    const surface = apply(emptyState(), page.message).state.get(page.surfaceId)
+    // Drawn from its own surface with `ref` alone: nothing in a note can reach choose, compose or any other press.
+    const asideNodes = aside?.message ? mapSurface(apply(emptyState(), aside.message).state.get(aside.surfaceId), els, { ref, seq: { n: 0 } }, [aside.root]).nodes : []
+    const ctx: MapCtx = {
+      ref, unfold, fold, seq: { n: 0 },
+      openDiff: path => void openDiff($, reqId ?? '', path).catch(() => {}),
+      toggleSeen: (path, seen) => void (seen ? unmarkViewed($, reqId ?? '', path) : markViewed($, reqId ?? '', path, g?.hashes[pathKey(path)])),
+      openDoc: (path, title) => sub({ kind: 'doc', path, title }),
+      setPick: (id, cur) =>
+        void update($, picksA, p => ({ ...p, [reqId ?? '']: { ...(p[reqId ?? ''] ?? {}), [id]: (cur === 'fix' ? 'accept' : cur === 'accept' ? 'defer' : 'fix') as 'fix' | 'accept' | 'defer' } })),
+      compose: reply => {
+        if (!live || pending || busy || c.p?.state !== 'gate') { void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}); return }
+        const v = viewedOf(g, marks)
+        void sendReply($, live, `${reply}${trailerFor(c.n, v.m > 0 ? { n: v.n, m: v.m } : null)}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
+      },
+      composeEdit: reply => void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}),
+      choose: i => { const o = gate?.card.options[i]; if (o) gate?.choose(o) },
+      toggleCompactFirst: () => void update($, layoutA, l => ({ ...l, compactFirst: !l.compactFirst })).catch(() => {}),
+      // The page's own rows between the evidence (not the card's): the story's head, or its one collapsed row; the `⤢ …` row at open.
+      chrome: slot => (slot === 'aside' ? asideNodes : slot === 'open' ? openRow : collapsed ? [(
+        <Button key="story-collapsed" plain onPress={() => setPins([...pins, STORY_ALL])}>
+          <Text wrap="truncate-end"><Text bold color="permission">STORY</Text><Text color={C.dim}> · {secs.length} section{secs.length === 1 ? '' : 's'} ›</Text></Text>
+        </Button>
+      )] : top),
+    }
+    return mapSurface(surface, els, ctx).nodes[0] ?? null
   }
 
   // ----- one thing opened from a phase page: a back control, then the thing -----
-  const header = (title: string, right: unknown = null) => (
+  /** `right`: drawn at the far end of the row; `lead`: drawn just before the title (a lane's `#n`); `tone`: the title's colour. */
+  const header = (title: string, { right = null, lead = null, tone = C.v }: { right?: unknown; lead?: unknown; tone?: string } = {}) => (
     <Box flexDirection="row" justifyContent="space-between">
-      <Box flexDirection="row" flexShrink={1}><Button key="back" plain label="‹ back" onPress={back} /><Text>  </Text><Text bold color={C.v} wrap="truncate">{title}</Text></Box>
+      <Box flexDirection="row" flexShrink={1}><Button key="back" plain label="‹ back" onPress={back} /><Text>  </Text>{lead as never}<Text bold color={tone} wrap="truncate">{title}</Text></Box>
       <Box flexDirection="row" flexShrink={0}>{right as never}</Box>
     </Box>
   )
@@ -1745,7 +1880,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     } catch {}
     return (
       <Box flexDirection="column">
-        {header(title, text !== null ? ref('open-editor', path, undefined, 'open in editor ↗') : null)}
+        {header(title, { right: text !== null ? ref('open-editor', path, undefined, 'open in editor ↗') : null })}
         <Box marginTop={1} flexDirection="column" paddingLeft={2}>
           {listing ? listing.map(f => <Button key={`doc-file-${f}`} plain label={f} onPress={() => sub({ kind: 'doc', path: `${path}/${f}`, title: f })} />) : null}
           {text !== null ? <Markdown key={`doc-${path}`} text={text} /> : listing ? null : dim('could not read that file')}
@@ -1766,7 +1901,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const seen = !!marks?.[k] && marks[k] === g?.hashes[k]
     return (
       <Box flexDirection="column">
-        {header(clip(path, W - 40), <Box flexDirection="row">{ref('open-editor', path, undefined, 'open in editor ↗')}<Text>  </Text><Text color={seen ? C.ok : C.amber}>{seen ? '◉ viewed' : 'marking viewed'}</Text></Box>)}
+        {header(clip(path, W - 40), { right: <Box flexDirection="row">{ref('open-editor', path, undefined, 'open in editor ↗')}<Text>  </Text><Text color={seen ? C.ok : C.amber}>{seen ? '◉ viewed' : 'marking viewed'}</Text></Box> })}
         <Box paddingLeft={2}>{faint(`${isNew ? 'new file' : `vs ${g?.baseName ?? 'HEAD'}`}${g?.authors[k] ? ` · last: ${g.authors[k]}` : ''}${source && source.length >= DIFF_MAX ? ' · cut at 90KB' : ''}`)}</Box>
         <Box marginTop={1}>
           {!d ? dim('reading the diff…') : source === null ? dim('git could not show that file') : isNew ? <Code source={source} path={path} startLine={1} /> : source.trim() ? <Code source={source} format="diff" path={path} /> : dim('no difference against the base')}
@@ -1791,7 +1926,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const c = reqId ? trail[reqId]?.[phase]?.card : null
     return (
       <Box flexDirection="column">
-        {header(`gate card · ${phase}`, c ? faint(`seen ${dateOf(c.at)} ${timeOf(c.at)}`) : null)}
+        {header(`gate card · ${phase}`, { right: c ? faint(`seen ${dateOf(c.at)} ${timeOf(c.at)}`) : null })}
         <Box marginTop={1}>{c ? <Markdown key={`card-${reqId}-${phase}`} text={c.text} /> : dim('no card captured on this machine for that phase')}</Box>
       </Box>
     )
@@ -1803,16 +1938,16 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const room = Math.max(5, e.props.maxRows - 8)
     return (
       <Box flexDirection="column">
-        {header(l?.agent ?? r?.agent ?? id)}
+        {header(l?.agent ?? r?.agent ?? id, { lead: numOf(id) })}
         <Box flexDirection="column" paddingLeft={2}>
           {l ? faint(`${l.label} · ${clock((l.endedAt ?? now) - l.startedAt)}${l.tokens ? ` · ${tokens(l.tokens)} fresh · ${tokens(l.wrote)} wrote` : ''}`) : null}
           {r && !l ? faint(`${r.task ?? ''} · ${clock(r.endedAt - r.startedAt)} · ${tokens(r.tokens)} fresh · ${r.isFailed ? 'failed' : 'landed'} ${dateOf(r.endedAt)} ${timeOf(r.endedAt)}`) : null}
           {r ? <Box marginTop={1}><Text wrap="wrap">{r.verdict || '(no last line)'}</Text></Box> : null}
-          {l ? l.trail.slice(-room).reverse().map(h => (
+          {l ? l.trail.slice(-room).reverse().map(hit => ( // not `h`: that is the JSX factory, and shadowing it breaks the row
             <Box flexDirection="row">
-              <Cell w={8}>{faint(`-${clock(now - h.t)}`)}</Cell>
-              <Text color={h.err ? TONE.err : TONE[h.k]}>{h.err ? '✗ ' : '▆ '}</Text>
-              <Text wrap="truncate">{h.d}</Text>
+              <Cell w={8}>{faint(`-${clock(now - hit.t)}`)}</Cell>
+              <Text color={hit.err ? TONE.err : TONE[hit.k]}>{hit.err ? '✗ ' : '▆ '}</Text>
+              <Text wrap="truncate">{hit.d}</Text>
             </Box>
           )) : null}
           {!l && !r ? dim('That agent is not on this machine’s trail.') : null}
@@ -1892,12 +2027,12 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
         <Box flexDirection="row" flexGrow={1}>{control as never}{hint ? <Text color={C.faint} wrap="truncate">  {hint}</Text> : null}</Box>
       </Box>
     )
-    const seg = <T extends string,>(key: string, values: readonly T[], cur: T, set: (v: T) => void) => (
+    const seg = <T extends string,>(key: string, values: readonly T[], cur: T, set: (v: T) => void, labels?: Readonly<Record<T, string>>) => (
       <Box flexDirection="row">
         {values.map(v => (
           <Box marginRight={1}>
             <Button key={`${key}-${v}`} plain onPress={() => set(v)}>
-              <Text color={C.faint}>[</Text><Text color={v === cur ? C.v : undefined}>{v}</Text><Text color={C.faint}>]</Text>
+              <Text color={C.faint}>[</Text><Text color={v === cur ? C.v : undefined}>{labels?.[v] ?? v}</Text><Text color={C.faint}>]</Text>
             </Button>
           </Box>
         ))}
@@ -1919,6 +2054,8 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
           onSubmit={(v: string) => { if (v.trim()) void setSettings($, s => ({ ...s, editorUri: v.trim() })) }} />, '{path} {line} {col}') : null,
         row('compact mode', seg('set-compact', ['button', 'suggest', 'never'] as const, settings.compact, v => void setSettings($, s => ({ ...s, compact: v })))),
         row('compact at', seg('set-compact-at', ['60', '70', '80', '90'] as const, String(settings.compactAt) as '60', v => void setSettings($, s => ({ ...s, compactAt: Number(v) }))), '% context'),
+        row('auto compact', seg('set-auto-compact', ['off', 'approve', 'past'] as const, settings.autoCompact, v => void setSettings($, s => ({ ...s, autoCompact: v })),
+          { off: 'off', approve: 'on approve', past: 'past compact at' }), 'an approve compacts first'),
         row('narrow below', seg('set-narrow', ['72', '84', '96', '110'] as const, String(settings.narrowAt || NARROW_AT) as '84', v => void setSettings($, s => ({ ...s, narrowAt: Number(v) }))), 'cols of flightdeck width'),
         row('open on start', onOff('set-open', settings.openOnStart, v => void setSettings($, s => ({ ...s, openOnStart: v }))), 'when a REQ is in flight'),
         row('gate cards', onOff('set-cards', settings.cards, v => void setSettings($, s => ({ ...s, cards: v }))), 'gate text drawn as a card'),
@@ -1955,14 +2092,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     return below ? <Box flexDirection="column">{tree}{below as never}</Box> : tree
   }
 
-  if (typeof view.tab !== 'number') return frame(level1(), rule(), body)
-  if (showHome) return frame(level1(), rule(), listHome())
+  if (typeof view.tab !== 'number') return frame(...head(null), body)
+  if (showHome) return frame(...head('list'))
   if (narrow) {
     const p = phases[(tabN || 1) - 1]
     const { g: glyph, c } = glyphOf(p?.state ?? 'todo')
     return frame(
-      level1(),
-      rule(),
+      ...head(null),
       view.sub.kind === 'page' ? (
         <Box flexDirection="row">
           <Button key="home" plain label="‹ back" onPress={goHome} />
@@ -1973,5 +2109,5 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       body,
     )
   }
-  return frame(level1(), tabs(), body)
+  return frame(...head('tabs'), body)
 }

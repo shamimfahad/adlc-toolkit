@@ -24,4 +24,245 @@ Use both. They serve different purposes.
 
 <!-- Newest entries below this line. Add new ones at the bottom; existing anchors must not be renumbered. -->
 
-_(empty — populated as gotchas are discovered)_
+## G12 — The adapters-in-sync sensor misreports on a dirty tree ^g12
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-11-25 |
+| REQ | REQ-003 |
+| Component | scripts/adlc.mjs build |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `verify.sensors: adapters-in-sync` ends with `git diff --exit-code -- adapters`, so it fails on any earlier uncommitted adapter edits, not only on yours.
+
+**Where:** `.adlc/config.yml:99`; `scripts/adlc.mjs` (build `--out`).
+
+**Why it's surprising:** A failure reads as "your change left adapters stale" when the tree simply holds someone's uncommitted build output.
+
+**Why it exists:** The sensor is designed for a committed branch.
+
+**Don't:** Don't trust it on a dirty tree. Build to `--out=$TMPDIR/before` and `--out=$TMPDIR/after`, then `diff -rq` both against `adapters/`.
+
+**Related:** [[knowledge/gotchas#^g13|G13]]
+
+## G13 — Core doc edits never change adapters/ ^g13
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-11-25 |
+| REQ | REQ-003 |
+| Component | scripts/adlc.mjs build |
+| Status | confirmed |
+| Severity | trivia (good to know) |
+
+**What:** Editing `core/GATE-PROTOCOL.md` or `core/VAULT-LAYOUT.md` leaves `adapters/` byte-identical: adapters carry pointer stubs to the core docs, not copies.
+
+**Where:** `scripts/adlc.mjs:282` (the stub text points at the core file).
+
+**Why it's surprising:** "Edit core, then build" suggests every core edit shows up in `adapters/`; only skill and agent stubs, hooks and mods do.
+
+**Why it exists:** Docs are read from the toolkit path at run time.
+
+**Don't:** Don't write "regenerated copies of the core docs" into a task's acceptance.
+
+**Related:** [[knowledge/gotchas#^g12|G12]]
+
+## G14 — adlc.mjs and adlc-ui.mjs print usage to different streams ^g14
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-11-25 |
+| REQ | REQ-003 |
+| Component | scripts/adlc.mjs, scripts/adlc-ui.mjs |
+| Status | confirmed |
+| Severity | trivia (good to know) |
+
+**What:** `adlc.mjs` with no arguments prints usage to stdout and exits 0. `adlc-ui.mjs` prints it to stderr and exits 2.
+
+**Where:** `scripts/adlc.mjs:793`, `scripts/adlc-ui.mjs:402`.
+
+**Why it's surprising:** Both are "the usage text"; a test that reads one stream passes or fails depending on which layer printed.
+
+**Why it exists:** `adlc-ui.mjs` treats a missing verb as a usage error (exit 2), like `validate`.
+
+**Don't:** Don't assert usage on one stream; read both.
+
+**Related:** —
+
+## G15 — On macOS, tmpdir and git disagree on /var vs /private/var ^g15
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-11-25 |
+| REQ | REQ-003 |
+| Component | tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `os.tmpdir()` paths start `/var/folders/…`, while git (`--git-common-dir`, worktree lists) reports `/private/var/folders/…` for the same folder.
+
+**Where:** `tests/hooks/adlc-ui-aside.test.mjs` (vault(), the worktree test); `scripts/adlc-ui.mjs` (sprintDirs dedupes by real path).
+
+**Why it's surprising:** String-equal path comparisons fail only on macOS.
+
+**Why it exists:** `/var` is a symlink to `/private/var`.
+
+**Don't:** Don't compare raw temp paths with git's; wrap them in `realpathSync(...)` first.
+
+**Related:** [[knowledge/lessons#^L-REQ-003-4|L-REQ-003-4]]
+
+
+## G16 — A mod test has no fs, env or dynamic import ^g16
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** Under `claude plugin test`, the test `$` has no `fs`, `env` or `ui.fault`, dynamic `import()` and `.json` imports are refused, and a `console.error` inside a render never reaches stderr.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/` (goldens are `.ts` modules; `tests/golden/capture.mjs`); `hooks/register.tsx` (`band: <state>` debug log).
+
+**Why it's surprising:** The mod's own code runs with all of these at runtime.
+
+**Why it exists:** The test kit runs the mod in a closed harness that answers only the hooks a test registers.
+
+**Don't:** Don't read data files or env in a mod test; import data as `.ts` modules, and observe undrawn state with `$.ui.log(text, { to: 'debug' })` read back by a test `on('ui.log')`. A fault raised only by a drawn `Client` can't be driven from a test.
+
+**Related:** [[knowledge/gotchas#^g17|G17]], [[knowledge/gotchas#^g18|G18]]
+
+## G17 — Mod test stubs that silently break the code under test ^g17
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** Stubbing an atom (`state.get`) that the code writes with `update()` makes the write throw; a `prompt.submit` hook returning `{}` is skipped; fixture paths like `D:/repo` resolve under the plugin folder; a second `on('clock.after')` beside `mock.clock` stops the hooks module loading; a Button drawn by a test's own `ui.render` can't be pressed as the mod's; an `expect` in a helper run at `describe` time has no test to fail.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/band.test.tsx` (world), `tests/mapper.test.tsx` (evWorld), `tests/flightdeck.test.tsx` (the AC13 clock test).
+
+**Why it's surprising:** Each fails as "nothing happened" or a load error, far from the stub that caused it.
+
+**Why it exists:** Stubs answer with a fixed version and shape; the engine checks both.
+
+**Don't:** Don't stub atoms a press or scan writes (open tabs with a `tab-<n>` press instead of seeding `view`); return `{ text: e.text }` from `prompt.submit`; match stubbed paths with `endsWith`; write the clock hooks yourself to refuse a timer; test adapters through the mod's own render; throw, don't `expect`, in describe-time helpers.
+
+**Related:** [[knowledge/gotchas#^g16|G16]]
+
+## G18 — press and drawn() quirks in the mod test kit ^g18
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** Pressing a key that isn't drawn throws, and the engine appends unrelated refusals (an unanswered `clock.after`) to the error. `drawn()` carries `press.handle`, a per-run number. `{`${a}${b}`}` and `{a}{b}` draw the same but give different trees. `ui.find({ text })` can match a parent Text. A parity mismatch can surface only as "the file did not load". The heartbeat rescan moves the clock 16 s, so trees from either side of it differ.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/parity.test.tsx` (`plain`), `tests/flightdeck.test.tsx:2388`, `tests/aside.test.tsx` (the rescan trigger), `hooks/mapper.tsx` (GateOption label).
+
+**Why it's surprising:** The error text blames the wrong cause, and equal-looking output is not an equal tree.
+
+**Why it exists:** `drawn()` is the raw element tree, and the engine joins every pending refusal into one error.
+
+**Don't:** Assert a withheld control with `find(...)` toBeUndefined, never `press` it; read the first clause of a failure, not the last; strip `press.handle` before comparing; keep text children exactly as they were when moving JSX for a golden; use `findAll` and check props; read the summary line, not a grep for `(fail)`; trigger a rescan with a `.adlc` Bash `tool.call` plus a 200 ms advance.
+
+**Related:** [[knowledge/gotchas#^g19|G19]]
+
+## G19 — The flightdeck goldens are 0.11.0's and machine-independent ^g19
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `tests/golden/*.ts` are `drawn()` trees captured from mod 0.11.0. `capture.mjs` re-runs the current hooks, so "byte-identical" proves determinism, not provenance. `timeOf` (`hooks/vault.ts:462`) prints local time, so any golden with a clock time ties to the capturing machine's time zone.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/golden/`, `hooks/vault.ts:462`.
+
+**Why it's surprising:** A refreshed golden looks like a fix and silently changes the contract.
+
+**Why it exists:** Parity with 0.11.0 is the renderer's proof (ADR-005); a golden that differs is a bug.
+
+**Don't:** Never regenerate a golden to make a test pass. Keep clock times out of fixtures, check capture under `TZ=UTC` too, and prove provenance by replaying the parity test against `git show HEAD:` copies of the old hooks in a scratch copy.
+
+**Related:** [[architecture/adr-005-mod-a2ui-mapper|ADR-005]]
+
+## G20 — claude plugin test does not typecheck ^g20
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** A mod can pass every test with strict-mode type errors; `claude plugin validate` reports only warnings.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/.claude-plugin/types/tsconfig.json`.
+
+**Why it's surprising:** The tests import TypeScript, so they look like a type check.
+
+**Why it exists:** The test kit strips types and runs.
+
+**Don't:** Don't trust a green run for types; run `npx -p typescript@5 tsc --noEmit -p .` in the mod, with `npm_config_cache=$TMPDIR/npm` if `~/.npm` has root-owned files.
+
+**Related:** —
+
+## G21 — A plugin can't submit a slash command as a prompt ^g21
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | flightdeck |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `$.prompt.submit` of text starting with `/` is refused by the engine (an unhandled rejection if not caught); `$.command.run` runs it.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/hooks/register.tsx` (resumeGate).
+
+**Why it's surprising:** 0.11.0's resume button looked like it worked and never sent `/proceed`.
+
+**Why it exists:** The engine keeps slash commands off the prompt path.
+
+**Don't:** Don't submit `/…` as a prompt; use `$.command.run` and say a refusal in a toast.
+
+**Related:** [[knowledge/lessons#^L-REQ-004-8|L-REQ-004-8]]
+
+## G22 — `adlc.mjs build --help` rebuilds adapters/ ^g22
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-10 |
+| REQ | REQ-004 |
+| Component | scripts |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** Unknown flags to `build` are ignored, so `--help` runs a full build and rewrites `adapters/` in place.
+
+**Where:** `scripts/adlc.mjs:473`.
+
+**Why it's surprising:** Every other CLI prints help for `--help`.
+
+**Why it exists:** Only `adlc.mjs` with no arguments prints usage ([[knowledge/gotchas#^g14|G14]]).
+
+**Don't:** Don't pass `--help` to a subcommand; run `node scripts/adlc.mjs` alone for usage.
+
+**Related:** [[knowledge/gotchas#^g12|G12]], [[knowledge/gotchas#^g14|G14]]

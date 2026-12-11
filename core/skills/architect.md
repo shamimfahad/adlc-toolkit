@@ -29,16 +29,38 @@ You are running Phase 2 of the ADLC pipeline: designing the architecture and bre
       - **`worktree` mode.** Derive the worktree path: `<repo-path>/.worktrees/REQ-NNN-<slug>` — it lives in the repo, not the vault, so name it by REQ ID and slug, never by `<REQ_PATH>`. Run `git -C <repo-path> worktree add <worktree-path> -b <branch-name>`. Update `pipeline-state.json` with `isolation: "worktree"`, `workPath: <worktree-path>`, `worktree: <worktree-path>`, `branch: <branch-name>`.
    e. Append to `hot.md`: `## [DATE] work-path-set | REQ-NNN-<slug> | <mode> at <workPath>`.
    f. **Promoted from a plan?** If `pipeline-state.json` has a `plan` field and that draft's `REQ` row under `<workPath>` is still `—`, do the write-back now (VAULT-LAYOUT → `promote(draft)` step 7): copy `.adlc/<REQ_PATH>/requirement.md` over `<workPath>/.adlc/plan/drafts/<draft file>`, with `Status: promoted` and the `REQ` row stamped. It is the first edit on the new branch, which is why it waits until here.
-5. **Ask before you look (predict first).** Unless `config.yml.autonomy.predict_first` is `false`, this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`, or a `predict` round already exists for this REQ (`pipeline-state.json` → `phases["2"].gates[]`): before the explorer flies, ask — as text, never a question dialog — and end the turn (GATE-PROTOCOL → *The trail*). No marker; this is not a gate.
+5. **Ask before you look (predict first).** Unless `config.yml.autonomy.predict_first` is `false`, this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`, or a `predict` round already exists for this REQ (`pipeline-state.json` → `phases["2"].gates[]`): before the explorer flies, ask the user what they expect. The point is the generation effect: what the user names before seeing the design, they remember; what they confirm afterwards, they do not. This is an ask, not a gate — no marker, no card (GATE-PROTOCOL → *The trail* → *Asks*).
+
+   **On Claude it is one question dialog, and the turn does not end on it.** No marker exists here — the spec gate's clearance deleted it — so the cockpit, which is not drawn while a dialog is open, hides nothing under review. Put one `AskUserQuestion` call with one question:
+
+   - **question** — *"Before I look at the code — which files do you expect to change, and how? Type your guess under Other."*
+   - **header** — `Predict`
+   - **options**, in this order, single choice:
+     - `skip — straight to the design` — description: *"No guess this time. I record skip and go on to the design."*
+     - `not sure — I can't guess yet` — description: *"I record that you couldn't guess yet and go on; the card shows it that way."*
+   - **Other** — the dialog's own free-text field is where the guess goes. Add no option seeded from `requirement.md` or the code: naming files would prime the guess.
+
+   Record the outcome at once — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision predict --note "<note>" --phase 2` — with the note from this table:
+
+   | The user | `--note` |
+   |---|---|
+   | typed a guess under *Other* | the text, verbatim |
+   | chose `skip` | `skip` |
+   | chose `not sure` | `unsure` |
+   | dismissed the dialog, or it failed | `skip` |
+
+   Then go straight on, in the same turn — preflight 6, then the explorer (step 1) — without discussing the answer: the comparison comes on the card (step 10, `YOU SAID`) and in the cockpit. The ask is never repeated once a round is recorded. A turn cut off while the dialog is open records nothing, so the next run asks again; `/recover` needs nothing for it.
+
+   **On an assistant with no question dialog** (the Copilot, Codex, Gemini and Cursor adapters), ask as text and end the turn — the trail hook reads the `ASK · Predict` header as an ask, never as a gate:
 
    ```
    ASK · Predict · REQ-NNN-<slug>
-   Before I show the design: which files do you expect this touches, and how
-   would you approach it? One line each is enough.
-   skip — no expectation; I go straight on
+   Before I look at the code: which files do you expect to change, and how?
+   One line each is enough, or say "not sure" if you can't guess yet.
+   skip — no expectation; I go straight to the design
    ```
 
-   On the reply, record it at once — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision predict --note "<the reply, verbatim>" --phase 2` — and continue at step 6 without discussing it; the comparison comes on the card (step 10, `YOU SAID`) and in the cockpit. The point is the generation effect: what the user names before seeing the design, they remember; what they confirm afterwards, they do not. A `skip` is recorded as `--note skip` and the ask is not repeated.
+   On the reply, record it at once the same way — `skip` as `--note skip`, `not sure` as `--note unsure`, anything else verbatim — and continue at preflight 6.
 6. **Resolve a design reference (optional).** If `config.yml.sources.design` is set (not `none`) and the spec or the user supplies a design reference (a Figma frame/file link, or a node mentioned in `requirement.md`):
    - Resolve the mechanism, first that works wins: an attached MCP server for the design tool, else a plain fetch if the reference is a full URL.
    - If it resolves, pull the frame/flow and carry it into step 2 as draft material for UI structure, component boundaries, and UI-facing acceptance criteria. Add the design link to architecture.md's "Related" section for provenance.
@@ -82,7 +104,7 @@ Copy `.adlc/templates/architecture-template.md` to `.adlc/<REQ_PATH>/architectur
   ```
 
   List the hits under architecture.md **Related**, one line each (`L-REQ-042-1 — why it applies here`); skip lines marked `enforced:` (a sensor owns them). Open a lesson's file only if its line ends `↗` and you need the grown detail. Zero hits is a valid answer — write `Related: none matched (<N> lessons, <M> gotchas searched)` so the gate can see the search happened. The reflector does the semantic pass at review; this is the cheap deterministic one. Concept pages (`knowledge/concepts/`) by name as before.
-- The resolved design reference, if any (preflight step 5) — for UI structure, component boundaries, and UI-facing acceptance criteria. Treat it as draft input the gate still reviews, not a binding contract.
+- The resolved design reference, if any (preflight step 6) — for UI structure, component boundaries, and UI-facing acceptance criteria. Treat it as draft input the gate still reviews, not a binding contract.
 
 Sections to fill:
 
@@ -163,7 +185,7 @@ The cost is proportional to the stakes — don't attack a trivial change.
 - The blast radius is large — roughly 8+ files, or it spans 3+ modules/layers.
 - The REQ is cross-repo (`config.yml` declares multiple `repos:` and tasks touch more than one).
 - The change touches a sensitive surface: auth, security, secrets, a data/schema migration, a public API contract, or anything irreversible.
-- The REQ has a significant **UI surface** — UI-facing acceptance criteria in the spec, frontend files in the blast radius, or a design reference resolved at preflight step 5.
+- The REQ has a significant **UI surface** — UI-facing acceptance criteria in the spec, frontend files in the blast radius, or a design reference resolved at preflight step 6.
 
 Otherwise run the **quick self-check** (no dispatch): you yourself ask the sharpest questions of the plan — what acceptance criterion has no task, what failure mode is unhandled, what's the rollback story, what decision is implicit, and (when there's a UI) what screen state has no plan — and fix or note anything that surfaces. One short paragraph in the gate prompt; move on.
 
@@ -206,6 +228,12 @@ The gate prompt (step 10) reports what was attacked, what survived, and how each
 "currentPhaseGate": "architect"
 ```
 
+### 8a. Write the story
+
+Run `/debrief` steps 1–4 for this REQ with `--gate architect` (`$TOOLKIT_PATH/core/skills/debrief.md`): the plan, told as you would walk your lead through it — where the change lives, the component diagram (five nodes or fewer), the blast radius as planned `◆` rows, the tasks and the decisions. It reads what `$TOOLKIT_PATH/core/DEBRIEF-GATES.md` → `## architect` allows — `requirement.md`, `architecture.md`, the tasks' Goal lines, the ADRs and the stress-test's verdict — and nothing more. No ask is put (it comes once, at ship): the trail's defaults, nothing recorded. Do not run debrief's step 5 — the card carries the story's first sentence, and the cockpit draws the rest above the options.
+
+Skipped when this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`: there the orchestrator writes the story only if the gate pauses for a person (`debrief.md` → *Under /autopilot and /sprint*).
+
 ### 9. Write the gate marker
 
 Create `.awaiting-approval` per GATE-PROTOCOL → *The marker*, with the card's options. When an ADR was proposed, the two approve options replace the single one (step 10, **Decision**):
@@ -227,18 +255,20 @@ Files:
   - .adlc/<REQ_PATH>/exploration.md
   - .adlc/<REQ_PATH>/architecture-adversary.md (if the full pass ran)
   - .adlc/architecture/adr-NNN-<slug>.md (if drafted)
+  - .adlc/<REQ_PATH>/debrief.md   (the story, step 8a)
 ```
 
 ### 10. Emit the gate card
 
 Emit the gate per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md` (the shared card format). Map this phase's content into it:
 
-- **Header** — `Gate 2 of 5 · Architect · REQ-NNN-<slug>`.
+- **Header** — `GATE 2/5 · Architect · REQ-NNN-<slug>`.
 - **Verdict** — "ready to review — `<k>` items need your call", or "clean — nothing flagged, recommend approve".
+- **IN ONE BREATH** — the story's first sentence (step 8a), one line, right after the verdict (GATE-PROTOCOL → *The story is part of every card*).
 - **READY** — `architecture.md` (blast radius, approach); `<N>` tasks / `<M>` tiers; `exploration.md`; new ADR if drafted. Include the task DAG in compact text form: `T1,T2 → T3,T4 → T5` (the rendered diagram lives in `architecture.md` — don't restate it here).
 - **NEEDS YOU** — a proposed ADR awaiting accept/reject (the call is on the `Decision →` line); each surviving adversary finding and how it was handled (ask the user to confirm the fix); unresolved open questions from `architecture.md`. Omit the block if none.
 - **CHECKS** — the step-6 inline validation as one compact `✓ / ⚠` line (criteria covered · no cycles · conventions · tests concrete · lessons/ADRs referenced), then the adversarial-hardening depth (full pass / quick self-check) and surviving-finding count.
-- **YOU SAID** — when a `predict` round was recorded (preflight 5): one line comparing it with the blast radius — `named RetryPolicy, Gateway · not named: Startup.cs, docs/retries.md` — and, if the approach differs from what they expected, three words on how (`you: middleware · design: policy object`). Omit when the ask was skipped. Never grade it; the cockpit draws the two side by side.
+- **YOU SAID** — when a `predict` round was recorded (preflight 5): one line comparing it with the blast radius — `named RetryPolicy, Gateway · not named: Startup.cs, docs/retries.md` — and, if the approach differs from what they expected, three words on how (`you: middleware · design: policy object`). A round noted `unsure` reads `couldn't guess yet` and nothing more. Omit when the ask was skipped (`skip`, or no round). Never grade it; the cockpit draws the two side by side.
 - **MY READ** — your recommendation and a one-line why. **Never recommend approve while a critical adversary finding is unaddressed** — that is a `revise`.
 - **Decision** — the last line, `Decision →`, with the same options as the marker: **approve** (clear the gate, ready for `/implement`), **revise** (describe what to change), **abort** (discard this architecture, keep the spec). When an ADR was proposed, its accept/reject folds into the options — `approve — move on to implementation; ADR-NNN accepted` · `approve, reject ADR-NNN — move on; the decision is recorded rejected` — one gate, no second question. Mark the one `MY READ` names `(recommended)`. Then end your turn: the user's reply is the answer (GATE-PROTOCOL invariant 5).
 
@@ -247,6 +277,7 @@ Example shape (fill from the real REQ):
 ```
 GATE 2/5 · Architect · REQ-014-payment-retries
    ready to review — 2 items need your call
+IN ONE BREATH  Payment calls will retry on a blip, not fail checkout.
 
 READY       architecture.md · 6 tasks in 3 stages · new decision ADR-007
             exploration.md · stress-test ran: full pass
@@ -284,7 +315,7 @@ If `revise: ...`:
 
 1. Apply revisions.
 2. Re-run inline validation. If the revision materially changed the approach, task DAG, or blast radius — or was prompted by an adversary finding — re-run step 7 (re-attack the changed surface; a quick re-pass is fine if only a narrow part changed).
-3. Rewrite the marker, re-emit the gate card, and end the turn.
+3. Rewrite the story (step 8a — no ask is put: the marker is on disk), then rewrite the marker, re-emit the gate card, and end the turn.
 
 If `abort`:
 
@@ -323,6 +354,7 @@ If `abort`:
 - `.adlc/<REQ_PATH>/architecture.md`
 - `.adlc/<REQ_PATH>/exploration.md` (from codebase-explorer)
 - `.adlc/<REQ_PATH>/tasks/TASK-*.md`
+- `.adlc/<REQ_PATH>/debrief.md` (the story, rewritten for this gate)
 - `.adlc/architecture/adr-NNN-<slug>.md` (if a new decision was made)
 - Updates to `pipeline-state.json`, `.awaiting-approval`, `hot.md`, `decisions.md`
 - New stubs in `knowledge/components/` and `knowledge/concepts/` if applicable

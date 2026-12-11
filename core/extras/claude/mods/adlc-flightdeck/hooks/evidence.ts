@@ -2,8 +2,12 @@
 // task files, findings, acceptance criteria), git's plain-text answers (porcelain, numstat),
 // and the derivations the pages draw — plan vs actual, task tiers as rails, path pointers as
 // links, the ship gate's consequences. No `$`, no state; everything here is unit-tested.
-import { ID_SRC } from './model'
+import { ID_SRC, parseTable, type AskDecision, type Table } from './model'
 import { sectionOf } from './vault'
+
+// parseTable lives in model.ts (the debrief parser needs it, and model.ts cannot import this module); re-exported here.
+export { parseTable }
+export type { Table }
 
 // ---------- paths ----------
 
@@ -19,15 +23,17 @@ export const absPath = (root: string, rel: string) => (isAbs(rel) ? normPath(rel
 /**
  * An editor link from the settings template: `{path}`, `{line}`, `{col}` substituted,
  * the path percent-encoded where a terminal would choke (spaces), never the slashes or
- * the drive colon.
+ * the drive colon. One pass over the template with a function replacer, so nothing in the path
+ * is read again: a `$&`, `$'` or `` $` `` stays literal, and so does a `{line}` or `{col}`
+ * (CORR-005). Each placeholder is filled once; a repeated `:{line}` or `:{col}` is dropped.
  */
 export function editorHref(template: string, path: string, line?: number, col?: number): string {
-  const p = normPath(path).replace(/ /g, '%20')
-  return template
-    .replace('{path}', p)
-    .replace('{line}', String(line ?? 1))
-    .replace('{col}', String(col ?? 1))
-    .replace(/:(\{line\}|\{col\})/g, '')
+  const fill: Record<string, string> = { path: normPath(path).replace(/ /g, '%20'), line: String(line ?? 1), col: String(col ?? 1) }
+  const done = new Set<string>()
+  return template.replace(/(:?)\{(path|line|col)\}/g, (all: string, colon: string, k: string) => {
+    if (!done.has(k)) { done.add(k); return colon + fill[k] }
+    return colon && k !== 'path' ? '' : all
+  })
 }
 
 export const EDITOR_PRESETS: { value: string; label: string }[] = [
@@ -37,22 +43,7 @@ export const EDITOR_PRESETS: { value: string; label: string }[] = [
   { value: 'file:///{path}', label: 'file://' },
 ]
 
-// ---------- markdown tables ----------
-
-export type Table = { header: string[]; rows: string[][] }
-
-const cell = (s: string) => s.trim().replace(/^`(.*)`$/, '$1').trim()
-
-/** The first pipe table in `md`: header cells lower-cased, every row's cells unquoted. */
-export function parseTable(md: string | null): Table | null {
-  if (!md) return null
-  const lines = md.split('\n').map(l => l.trim()).filter(l => /^\|.*\|$/.test(l))
-  if (lines.length < 2) return null
-  const split = (l: string) => l.slice(1, -1).split('|').map(cell)
-  const header = split(lines[0] ?? '').map(h => h.toLowerCase())
-  const body = lines.slice(1).filter(l => !/^\|[\s:|-]+\|$/.test(l))
-  return { header, rows: body.map(split) }
-}
+// ---------- markdown tables (parseTable: model.ts) ----------
 
 const col = (t: Table, ...names: string[]) => {
   for (const n of names) { const i = t.header.findIndex(h => h.includes(n)); if (i >= 0) return i }
@@ -447,7 +438,7 @@ export function summaryGaps(summary: string, rows: PlanRow[]): { mentioned: stri
 // ---------- the trail's 1.11.1 rounds ----------
 
 /** The prediction (`--decision predict`) and the review summary (`--decision summary`) among a phase's rounds. */
-export function roundOf(rounds: readonly { decision: string; note: string }[], kind: 'predict' | 'summary'): string | null {
+export function roundOf(rounds: readonly { decision: string; note: string }[], kind: AskDecision): string | null {
   const r = rounds.find(x => x.decision === kind)
   return r?.note?.trim() || null
 }

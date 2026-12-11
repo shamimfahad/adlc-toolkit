@@ -14,7 +14,7 @@ You are running Phase 5 of the ADLC pipeline: drafting the PR, capturing knowled
 
 1. **Resolve the REQ folder, then verify the verify gate cleared.** Resolve the REQ per `$TOOLKIT_PATH/core/VAULT-LAYOUT.md`'s `resolve` rule. The result is `<REQ_PATH>` — vault-relative, no `.adlc/` prefix — and every path below is written `.adlc/<REQ_PATH>/…`. Read `.adlc/<REQ_PATH>/pipeline-state.json`: `currentPhase >= 4`, `gateState: "cleared"` for verify.
 2. **Read the toolkit ETHOS** (`$TOOLKIT_PATH/ETHOS.md`) **, the gate protocol** (`$TOOLKIT_PATH/core/GATE-PROTOCOL.md`)**, the voice guide** (`$TOOLKIT_PATH/core/VOICE.md`)**, and the vault layout** (`$TOOLKIT_PATH/core/VAULT-LAYOUT.md` — where work records live on disk; never hard-code a path under `specs/`, `bugs/`, or `sprints/`) — the shared gate-card format used at step 8.
-3. **Load only what the steps below actually read.** `requirement.md` (goal + acceptance criteria), `verification.md` (reflector findings, follow-ups), and `architecture.md`'s **blast-radius section only**. `commits-draft.md` is step 2's input — but run the git-log check (next item) first; if the commit subjects plus `--stat` already tell the change story, don't open the draft. Do **not** load `tasks/*.md`, `exploration.md`, or `review-log.md`: no step below reads them, and `exploration.md` is usually the largest file in the REQ folder. If a step turns out to need one, open it *at that step* and add a `**Packet-gap:**` line to the gate card so this list gets tightened.
+3. **Load only what the steps below actually read.** `requirement.md` (goal + acceptance criteria), `verification.md` (reflector findings, follow-ups), and `architecture.md`'s **blast-radius section only**. `commits-draft.md` is step 2's input — but run the git-log check (next item) first; if the commit subjects plus `--stat` already tell the change story, don't open the draft. Do **not** load `tasks/*.md`, `exploration.md`, or `review-log.md`: no step below reads them, and `exploration.md` is usually the largest file in the REQ folder. **The one exception is step 1b** (the design as built), which reads, at that step, `architecture.md` whole, each task's *Goal* line (not the task file) with `taskStatus` from state, `commits-draft.md`, and `verification.md` up to and including "Findings at a glance" — still never `review-log.md` or `exploration.md`. If a step turns out to need one, open it *at that step* and add a `**Packet-gap:**` line to the gate card so this list gets tightened.
 
    **Do not pre-load the vault write targets.** `hot.md`, `index.md`, `now.md`, `decisions.md`, and `glossary.md` are step 4's *outputs*, and a typical REQ touches two of them. Open each at the step that writes it, and read only the section being edited. Pre-loading the set costs the same tokens on every REQ and grows as the vault does — exactly backwards: wrap-up must not get more expensive the better the vault gets.
 4. **Verify the commits exist.** Read `pipeline-state.json.workPath` and `.branch`. `git -C <workPath> log <base-branch>..<branch> --oneline` should show all the drafted commits actually committed by the user. If any draft isn't in the log, halt and ask the user to finish committing.
@@ -43,6 +43,37 @@ Check for residual artifacts one more time:
 - No commented-out code from this REQ
 
 Surface any findings. The gate prompt will ask the user to clean before merging.
+
+### 1b. Write the design as built
+
+`architecture.md` is the plan the gates approved; by now tasks have changed at implement and review has changed more. This step brings the file up to date **beside** the plan, never over it, so the design is right when someone reads it — and so the record (3b) can carry it into the repo, since the working set is local and goes at `merged`.
+
+Read, here and not at preflight: `architecture.md` whole; each task's *Goal* line (`tasks/TASK-*.md`, the Goal line only) with `taskStatus` from `pipeline-state.json`; `commits-draft.md`; `verification.md` up to and including "Findings at a glance". Never `review-log.md` (preflight 3 names this exception). Step 1's `--stat` gives the files and their +/-.
+
+Then edit `.adlc/<REQ_PATH>/architecture.md`:
+
+1. **Leave `## Blast radius` untouched.** It is the plan. The cockpit's planned-vs-actual pages, the story's `◆`/`◇` rule and step 1's own mismatch check on a re-run all read it as the plan; rewriting it would mark every file planned.
+2. **Mark the Task DAG in place.** Each task's line ends with its outcome — `· done`, `· changed — <how, one clause>`, `· dropped — <why>`. A task or fix round the plan did not have goes in as a new line under the tier it ran in, ending `· added — <why>`. Never rewrite a task's planned text.
+3. **Redraw the Mermaid diagram only if a component was added or removed.** A changed file inside a component the diagram already shows is no reason to redraw it.
+4. **Fill `## As built`** — the template's last section; append it to a file that has none — with two tables:
+
+   ```markdown
+   ## As built
+
+   | path | planned? | +/- |
+   |---|---|---|
+   | src/api/payments/RetryPolicy.cs | yes | +88/-0 |
+   | tests/helpers/FakeProvider.cs | no | +41/-0 |
+
+   | planned → built | decided at | why |
+   |---|---|---|
+   | key store in payments/ → in payments/gateway/ | TASK-002 | payments keeps its stores there |
+   | — → FakeProvider test helper | TASK-004 | the retry tests needed a provider that fails on demand |
+   ```
+
+   `planned?` is `yes` when the path is in `## Blast radius`. `decided at` is the task, finding or ADR where the change was decided (`TASK-003`, `M1`, `ADR-007`). A build that matched the plan gets one deviations row: `as planned | — | —`.
+
+On a re-run (a `revise` at the ship gate), redo the marks and replace `## As built`; never add a second one.
 
 ### 2. Draft the PR
 
@@ -134,23 +165,25 @@ If the verify phase produced reflector findings tagged `vault-stale`, draft upda
 
 ### 3b. Write the record
 
-The record is the one file about this REQ that outlives its folder. It lives **beside** the folder, not in it — `.adlc/<REQ_PATH>.md` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; `VAULT-LAYOUT.md` → `record(ID)`). It is committed; the folder is the local working set. Write it once, here; after this step nothing edits it except the append-only `## Later` section (`/bugfix` adds a line when a bug traces back).
+The record is the one file about this REQ that outlives its folder. It lives **beside** the folder, not in it — `.adlc/<REQ_PATH>.md` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; `VAULT-LAYOUT.md` → `record(ID)`). It is committed; the folder is the local working set. Write it once, here. After this step only these edit it: step 7c, which replaces the `## Goal` body and fills `## Story` later in this same run; the ship gate's `approve`, which adds the phase-5 line to `## Trail` (*Gate clearance*); `merged`, which fills the header's `Status` and merge date; and the append-only `## Later` section (`/bugfix` adds a line when a bug traces back).
 
 Copy `.adlc/templates/record-template.md` (toolkit fallback `$TOOLKIT_PATH/templates/record-template.md`, same rule as step 2) to `.adlc/<REQ_PATH>.md` and fill it from what you already have open — do not open anything new for it:
 
 | Section | Source |
 |---|---|
 | Header table | `pipeline-state.json` (path kind, branch, rounds, PR), `git log --oneline <base>..HEAD` and `--shortstat` (commits, lines), `usage.json` if present. `Source` gets ` · plan pl-NNN` after the issue link when `pipeline-state.json` has a `plan` field |
-| Goal | `requirement.md` Goal, past tense (you wrote this for the PR body at step 2 — reuse it) |
+| Goal | `requirement.md` Goal, past tense (you wrote this for the PR body at step 2 — reuse it). A stand-in: step 7c replaces it with the debrief's `IN ONE BREATH`, past tense |
 | Acceptance criteria | `requirement.md`, ticked from `verification.md`'s cross-check |
 | What changed | `architecture.md` blast-radius table, paths only; two to four sentences of approach |
+| Design as built | step 1b: the Mermaid diagram from `architecture.md` (as redrawn, or as planned) and the deviations table from `## As built` (`planned → built · decided at · why`). Not the files table — What changed has the paths |
+| Story | a stand-in line, `_(filled at step 7c from the ship story)_` — step 7c replaces it with the ship story's `SAY IT TO YOUR LEAD` and `WHAT TO WATCH` |
 | Decisions | ADRs touched this REQ; gate decisions from `pipeline-state.notes` |
-| Trail | `pipeline-state.phases` (1.10): one line per phase — `3 implement · 2 rounds (revise · typed → approve · viewed 4/7 · via pane) · 6 agents · 14m` — then the findings decisions as a short table (`id · severity · decision · reason`). Rounds and agents counted from the block; a round's `viewed`, then its `via` (1.12: `· via pane` when it was answered from the cockpit, `· typed` otherwise; nothing for a round without `via`, which predates 1.12) and its `compactions` (`· 1 compaction`) ride after its decision, in that order — `trail stats` reads them back; a `predict` or `summary` round is quoted in full, like a note. Durations from `startedAt` to the last round. No paths, no session ids. Absent block → `Trail: not recorded (pre-1.10)`. |
+| Trail | `pipeline-state.phases` (1.10): one line per phase, phases 1–4 here (the ship line is added at the ship gate's `approve`) — `3 implement · 2 rounds (revise · typed → approve · viewed 4/7 · via pane) · 6 agents · 14m` — then the findings decisions as a short table (`id · severity · decision · reason`). Rounds and agents counted from the block; a round's `viewed`, then its `via` (1.12: `· via pane` when it was answered from the cockpit, `· typed` otherwise; nothing for a round without `via`, which predates 1.12) and its `compactions` (`· 1 compaction`) ride after its decision, in that order — `trail stats` reads them back. **Asks are never rounds** (1.15): the `predict`, `summary` and `debrief` rounds recorded in a phase go in their own clause after the rounds, each note quoted in full — `2 architect · 1 round (approve · via pane) · asks: predict "retry.ts and the gateway" · 2 agents · 9m`; a `"` inside a note becomes `'`. `trail stats` counts `"skip"` as skipped and `"unsure"` as could-not-guess. Durations from `startedAt` to the last round. No paths, no session ids. Absent block → `Trail: not recorded (pre-1.10)`. |
 | Verification | `verification.md` verdict line, tests added, the `verify:` runs it quotes, the ui line |
 | Knowledge | IDs from step 3's verdict table and the gotcha/concept/component pages you touched |
 | Follow-ups | `verification.md` follow-ups + anything deferred at a gate |
 
-**Budget 6KB** — the budget hook refuses more; if you are over, the Goal or What-changed prose is too long, not the tables. Links go to `knowledge/…` by anchor and to work items by ID; never link into `<REQ_PATH>/` — on a teammate's clone that folder does not exist.
+**Budget 8KB** — the budget hook refuses more. If you are near it, trim in this order: `## Design as built` down to the diagram and the deviations table (drop any prose under them), then `## Story` down to `SAY IT TO YOUR LEAD`, then the Goal and What-changed prose — not the other tables. Links go to `knowledge/…` by anchor and to work items by ID; never link into `<REQ_PATH>/` — on a teammate's clone that folder does not exist.
 
 ### 4. Update the navigation files
 
@@ -220,7 +253,7 @@ Only if `config.yml.sources.write` includes the issue tracker **and** this REQ w
 
 ### 7. Write the gate marker
 
-Per GATE-PROTOCOL → *The marker*, after step 7b's ask has had its reply (or was skipped):
+Per GATE-PROTOCOL → *The marker*, after step 7c has written the debrief (7c follows 7b's reply, or 7b's skip):
 
 ```
 Phase: ship
@@ -238,12 +271,13 @@ Files:
   - .adlc/<REQ_PATH>/pr-draft.md
   - .adlc/<REQ_PATH>/merge-checklist.md
   - .adlc/<REQ_PATH>.md   (the record)
+  - .adlc/<REQ_PATH>/debrief.md   (the story, step 7c)
   - New / updated vault files (see below)
 ```
 
 ### 7b. Ask for the review summary
 
-**This runs before steps 6 and 7** — the ask ends the turn, and a marker already on disk would make the trail hook take the ask for the gate. Unless `config.yml.autonomy.review_summary` is `false`, this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`, or a `summary` round already exists for this REQ (`pipeline-state.json` → `phases["5"].gates[]`): ask — as text, never a question dialog — and end the turn (GATE-PROTOCOL → *The trail*). No marker; this is not a gate.
+**This runs before steps 6 and 7** — the ask ends the turn, and a marker already on disk would make the trail hook take the ask for the gate. Ask as text, never a question dialog, and end the turn: the answer is a paragraph, and one that names no file is handed back once (GATE-PROTOCOL → *The trail* → *Asks*). The ask is skipped under `/autopilot` and `/sprint` (a `pipeline-runner`), since nobody is there to answer. It is also skipped when `config.yml.autonomy.review_summary` is `false`, or when a `summary` round already exists for this REQ (`pipeline-state.json` → `phases["5"].gates[]`). No marker; this is not a gate.
 
 ```
 ASK · Summary · REQ-NNN-<slug>
@@ -252,41 +286,64 @@ Two to four lines.
 skip — no summary; I go straight to the ship gate
 ```
 
-On the reply, record it at once — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision summary --note "<the reply, verbatim>" --phase 5` (a `skip` is recorded as `--note skip`) — then compare it with the diff: the changed files whose name (or stem) the summary never mentions, and any claim in it that the tree contradicts. A summary that names no file is handed back once — *"name the files you looked at"*, which ends the turn the same way — and then taken as given. Append to `pr-draft.md`, after `### Summary`, a block `### Reviewed by <git user.name>` holding the lines verbatim; the user keeps or cuts it when opening the PR. The commits stay as drafted in step 1, in the repo's convention — this is the reviewer's account, not the author's message. Then, in the same turn, write the state (step 6), the marker (step 7) and the card (step 8).
+On the reply, record it at once — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision summary --note "<the reply, verbatim>" --phase 5` (a `skip` is recorded as `--note skip`) — then compare it with the diff: the changed files the summary never names (the rule is under step 8's `YOUR SUMMARY`), and any claim in it that the tree contradicts. A summary that names no file is handed back once — *"name the files you looked at"*, which ends the turn the same way — and then taken as given. Append to `pr-draft.md`, after `### Summary`, a block `### Reviewed by <git user.name>` holding the lines verbatim; the user keeps or cuts it when opening the PR. The commits stay as drafted in step 1, in the repo's convention — this is the reviewer's account, not the author's message. Then go to step 7c.
+
+### 7c. Write the debrief
+
+**This runs after 7b and before steps 6, 7 and 8, once 7b's reply is recorded (or 7b was skipped).** A recorded reply means the `### Reviewed by` block is appended too. A summary handed back for naming no file is not yet a reply: wait for the next one. So the summary is never asked after the debrief is shown.
+
+1. Run `/debrief` steps 1–4 for this REQ with `--gate ship` (`$TOOLKIT_PATH/core/skills/debrief.md`): the reader condition from the trail, the inputs, and the full story in `debrief.md`, replacing the review gate's. This is where the story's ask is put, once per REQ, as in 1.14: unless a `debrief` round already exists (reuse it), ask who it is for and what they want to answer (debrief step 2) — no gate marker exists yet at this point, so on Claude it is one question dialog and the turn goes on. It is skipped, with `skip` recorded and debrief step 2's default reader (`handover` when the trail says handover, else `lead`), under `/autopilot` and `/sprint` — a `pipeline-runner`'s `/wrapup` runs this step all the same, so the ship story and step 2's record sections are always written here — and on an assistant with no question dialog. Do not run its step 5: this card shows the story's first sentence, and no line of it may start with `DEBRIEF · `.
+2. Lift `IN ONE BREATH` from `.adlc/<REQ_PATH>/debrief.md`, put it into the past tense, and replace the body of the record's `## Goal` with it (the record from step 3b). Then replace the `## Story` stand-in with two short paragraphs from the same story: `SAY IT TO YOUR LEAD` as written, and `WHAT TO WATCH` with its pointers. Touch nothing else in the record, and keep it under the 8KB cap (3b's trim order).
+
+Then, in the same turn, write the state (step 6), the marker (step 7) and the card (step 8).
 
 ### 8. Emit the gate card
 
 Emit the gate per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. A wrap-up gate's body is the **PR + vault capture + merge checklist**, and it carries an extra `merged` option (used after the user runs the merge). Map:
 
-- **Header** — `Gate 5 of 5 · Wrap up · REQ-NNN-<slug>`.
+- **Header** — `GATE 5/5 · Wrap up · REQ-NNN-<slug>`.
 - **Verdict** — e.g. "PR + vault ready — run the checklist when you're set", or flag if the final sanity check surfaced anything.
-- **READY** — PR title + `pr-draft.md` (files changed, +/-); `merge-checklist.md`; the record (`<REQ_PATH>.md`, size); vault capture in one compact line (candidates considered `<N>`; promoted `<L-REQ-NNN-n>`; gotchas `<^gNN>`; ADRs/concepts/components/glossary/hot as applicable), then the dedup basis: `dedup vs origin/<base> as of <age>` or `cross-branch dedup skipped: origin/<base> not found`. The age is the honest signal — a week-old fetch makes the check weaker, and the card shows it rather than hiding it.
+- **IN ONE BREATH** — the story's first sentence (step 7c), one line, right after the verdict (GATE-PROTOCOL → *The story is part of every card*).
+- **READY** — PR title + `pr-draft.md` (files changed, +/-); `merge-checklist.md`; the record (`<REQ_PATH>.md`, size); `architecture.md` brought up to date (step 1b: `<k>` deviations, or `as planned`); vault capture in one compact line (candidates considered `<N>`; promoted `<L-REQ-NNN-n>`; gotchas `<^gNN>`; ADRs/concepts/components/glossary/hot as applicable), then the dedup basis: `dedup vs origin/<base> as of <age>` or `cross-branch dedup skipped: origin/<base> not found`. The age is the honest signal — a week-old fetch makes the check weaker, and the card shows it rather than hiding it.
 - **NEEDS YOU** — only genuine calls: the repo-doc list from step 1 (`docs: <file> — <claim> → <fact>`, applied on approve); **Promotion candidates** from step 3 (`L-REQ-NNN-n — detectable by <grep|lint|test>: <the check>` — pick a home for the check, or `later`); a drafted issue-tracker write-back awaiting your OK (never auto-sent); a "no knowledge captured — is that right?" confirmation; any unresolved final-sanity item. Omit if none.
 - **CHECKS** — final diff sanity as one compact `✓ / ⚠` line: blast radius matches architecture · user-facing docs swept (`N` stale claims listed / none / skipped) · no debug artifacts · no `--no-verify` · commit drafts all in git log.
-- **YOUR SUMMARY** — when a `summary` round was recorded (step 7b): `names 5 of 7 changed files · not mentioned: Startup.cs, docs/retries.md` and any contradiction in one line. Omit when the ask was skipped. The cockpit draws the summary beside the diffstat.
+Every section label in the card is followed by **at least two spaces** before its text (or ends the line): the cockpit's card parser reads a label only then, and with one space the line joins the section above. Continuation lines start with spaces.
+
+- **DEBRIEF** — the first sentence of the story's `WHAT TO WATCH` (step 7c), with a `⚠` in front, wrapped to two lines at most; the story's first sentence is already on the card as `IN ONE BREATH`. The marker's `Files:` names the full story. The label is `DEBRIEF` alone — never `DEBRIEF · `, which the trail hook reads as a story turn, not a gate.
+- **SAY IT** — the story's `SAY IT TO YOUR LEAD`, its three sentences as written, wrapped to the card's width.
+- **YOUR SUMMARY** — right under `SAY IT`, so the two read side by side: when a `summary` round was recorded (step 7b), `names 5 of 7 changed files · not mentioned: Startup.cs, docs/retries.md`, and any contradiction in one line. Omit when the ask was skipped. The gaps use the mod's `summaryGaps` rule, so the card and the cockpit agree: go over the changed files; a file is *named* when its stem (the basename less its last extension) is 3 characters or more and the lower-cased summary contains its lower-cased basename or stem; every other changed file is *not mentioned*. Worked example: the summary "compaction in register, ring in the band" over `register.tsx`, `model.ts`, `README.md` → `names 1 of 3 · not mentioned: model.ts, README.md`. Never grade or correct the summary; show it.
 - **MY READ** — recommendation + one-line why.
 - **Decision** — the last line, `Decision →`, with the same options as the marker: **approve** (gate cleared — run the merge checklist), **revise** (adjust PR draft or vault updates), **merged** (after you merge — finalize state, log to `hot.md`), **abort** (halt without merging). Mark the one `MY READ` names `(recommended)`. Then end your turn: the user's reply is the answer (GATE-PROTOCOL invariant 5).
 
-Example shape:
+Example shape (each label is followed by at least two spaces — the mod's parser needs them — and every label's text starts at the same column):
 
 ```
 GATE 5/5 · Wrap up · REQ-NNN-<slug>
    PR + vault ready — run the checklist when you're set
+IN ONE BREATH  Payment calls now retry with backoff, not fail checkout.
 
-READY       PR: feat(pay): retry with backoff — pr-draft.md · 9 files, +240/-37
-            merge-checklist.md
-            knowledge saved: lesson L-REQ-042-1 · gotcha g14 · ADR-007 confirmed
-            dedup vs origin/main as of 2 days ago · 1 candidate already on main
-NEEDS YOU   ⚠ drafted, not sent: comment on issue #842 and a move to
-            'In Review' — see source-writeback.md
+READY         PR: feat(pay): retry with backoff — pr-draft.md · 9 files, +240/-37
+              merge-checklist.md · architecture.md as built: 2 deviations
+              knowledge saved: lesson L-REQ-042-1 · gotcha g14 · ADR-007 confirmed
+              dedup vs origin/main as of 2 days ago · 1 candidate already on main
+NEEDS YOU     ⚠ drafted, not sent: comment on issue #842 and a move to
+              'In Review' — see source-writeback.md
 
-CHECKS      ✓ changed files match the plan · ✓ docs updated · ✓ no debug
-            ✓ no --no-verify · ✓ commits in log
+CHECKS        ✓ changed files match the plan · ✓ docs updated · ✓ no debug
+              ✓ no --no-verify · ✓ commits in log
 
-MY READ     approve — clean wrap; the write-back is the only thing awaiting you
+DEBRIEF       ⚠ The retry cap lives in config, so it can be raised without
+              a code review (appsettings.json:22).
+SAY IT        "I made payment calls retry with backoff, so a blip no
+              longer fails checkout. I checked the retry tests and the
+              timeout path. The one thing to watch is the cap in config."
+YOUR SUMMARY  names 5 of 7 changed files · not mentioned:
+              Startup.cs, docs/retries.md
 
-Decision →  approve (recommended — run the merge checklist) · revise <what> ·
-            merged (after you merge) · abort (halts without merging)
+MY READ       approve — clean wrap; the write-back is the only thing awaiting you
+
+Decision →    approve (recommended — run the merge checklist) · revise <what> ·
+              merged (after you merge) · abort (halts without merging)
 ```
 
 ## Gate clearance
@@ -299,20 +356,21 @@ If `approve`:
 
 1. Delete `.awaiting-approval`.
 2. Update `pipeline-state.json`: `gateState: "cleared"`, `prState: "awaiting-user-action"`.
-3. Append to `hot.md`: `## [DATE] ship-gate-cleared | REQ-NNN-<slug>`.
-4. Remind user: run the merge checklist; reply `merged` when done.
+3. **Add the ship line to the record's `## Trail`** (`.adlc/<REQ_PATH>.md`), now that the ship round is decided: the phase-5 line, after phase 4's and before the findings table, in 3b's grammar — rounds, then the asks clause, then agents and duration: `- 5 ship · 1 round (approve · via pane) · asks: summary "I made retries back off; checked the tests" · debrief "lead · why retry in the gateway" · 3 agents · 11m`. The `debrief` ask goes on the line of the phase it was recorded in — normally this one, since 7c puts it (phase 5). This is done here, not at `merged`: by then the PR is merged and the edit would never reach the repo. The header's `Opened → merged` keeps its `—` until `merged`. Touch nothing else in the record. In `commit`/`commit+push` it rides in the vault commit you make after approval (*Constraints*); in `manual`, in the user's final commit.
+4. Append to `hot.md`: `## [DATE] ship-gate-cleared | REQ-NNN-<slug>`.
+5. Remind user: run the merge checklist; reply `merged` when done.
 
 If `revise: ...`:
 
-1. Apply revisions to pr-draft.md or vault updates.
-2. Rewrite the marker, re-emit the gate card, and end the turn.
+1. Apply revisions to pr-draft.md or vault updates. A revision that changes the code or the design re-runs step 1b.
+2. Rewrite the story (step 7c's run of `/debrief` with `--gate ship` — the ask is reused, never put: the marker is on disk) and the record's `## Goal` and `## Story` from it, then rewrite the marker, re-emit the gate card, and end the turn.
 
 If `merged`:
 
 1. Verify the merge: `gh pr view <pr-url> --json state,mergedAt` (if user provided a URL or if it's discoverable).
 2. Update `pipeline-state.json`: `prState: "merged"`, `mergedAt: <timestamp>`, terminal status.
 3. Append to `hot.md`: `## [DATE] req-merged | REQ-NNN-<slug>`.
-4. Update `now.md`: remove this REQ from active focus. Fill the record's header `Status` → `merged` and `Opened → merged` date if they were still `ready-to-merge` (the one edit a record ever takes besides `## Later`).
+4. Update `now.md`: remove this REQ from active focus. Fill the record's header `Status` → `merged` and `Opened → merged` date if they were still `ready-to-merge` (with 7c's Goal and Story and the ship line written at `approve`, the only edits a record takes besides `## Later`).
 5. **Offer to clean up the working set.** One question, with the numbers in it, and end the turn:
 
    > Record written at `.adlc/<REQ_PATH>.md`. The working set `.adlc/<REQ_PATH>/` (N files, M MB — exploration, tasks, review log, packets, evidence, drafts, state) is local and nothing links into it. **Delete it now, or keep it?**
@@ -337,11 +395,13 @@ If `abort`:
 
 ## Output artifacts
 
+- `.adlc/<REQ_PATH>/architecture.md` — brought up to date at step 1b: the Task DAG marked, `## As built` filled; `## Blast radius` left as planned
+- `.adlc/<REQ_PATH>/debrief.md` — the ship story (step 7c)
 - `.adlc/<REQ_PATH>/pr-draft.md`
 - `.adlc/<REQ_PATH>/merge-checklist.md`
 - `.adlc/<REQ_PATH>/lesson-candidates.md` (now includes the `## Candidate verdicts` table appended at the bottom; retained after wrapup as decision history)
 - `.adlc/<REQ_PATH>/source-writeback.md` (only when `sources.write` is configured and a write-back was drafted at step 5a)
-- `.adlc/<REQ_PATH>.md` — the record (new, ≤6KB, committed)
+- `.adlc/<REQ_PATH>.md` — the record (new, ≤8KB, committed; its `## Design as built` from step 1b, its `## Story` and Goal from step 7c, its phase-5 Trail line at `approve`)
 - New / updated vault files: `lessons/` stubs, `knowledge/lessons.md` (generated), `gotchas.md`, `concepts/`, `components/`, `architecture/`, `index.md` + `decisions.md` (generated), `hot.md`, `now.md`, `glossary.md`
 - On `merged`: the working set `<REQ_PATH>/` deleted (on `delete`) or kept — and, if kept and asked, moved under `specs/_archive/` with its tail preserved; the record stays where it is
 - Updates to `pipeline-state.json`

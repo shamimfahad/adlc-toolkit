@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flightdeck live cards</title>
+<style>
+/* Page chrome follows the OS theme; the terminal frame is always dark. */
+:root{
+  color-scheme: light dark;
+  --pg:#f5f4f1; --pfg:#1d1b22; --pdim:#5f5c69; --pfaint:#8b8896; --prule:#d4d1da; --pacc:#5b3fd0; --ptag:#e7e4ee;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  /* terminal (fixed dark, same values as the approved inline mockup) */
+  --term:#1b1b20; --chrome:#16161a; --raise:#26262e; --rule:#34343d; --box:#4a4955;
+  --fg:#e6e3dc; --dim:#9794a1; --faint:#5e5b68; --faint2:#45434e;
+  --violet:#b8a4ff; --violet-bg:rgba(184,164,255,.14);
+  --green:#86cf98; --amber:#e8b866; --red:#f08484; --link:#8cc3dc; --claude:#d98c6a;
+  --lh:20px;
+}
+@media (prefers-color-scheme: dark){
+  :root{--pg:#0f0f12; --pfg:#e6e3dc; --pdim:#9794a1; --pfaint:#6c6977; --prule:#34343d; --pacc:#b8a4ff; --ptag:#26262e}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--pg);color:var(--pfg);font:13px/1.5 var(--mono);padding:18px max(16px,env(safe-area-inset-left)) 32px}
+button,input,select{font:inherit;color:inherit}
+h1{font-size:15px;margin:0}
+.head{display:flex;flex-wrap:wrap;gap:4px 2ch;align-items:baseline;margin-bottom:10px}
+.head p{margin:0;color:var(--pdim)}
+
+/* demo controls (outside the frame) */
+.tool{display:flex;flex-wrap:wrap;gap:8px 2.5ch;align-items:center;color:var(--pdim);padding:8px 1.5ch;border:1px dashed var(--prule);border-radius:6px;margin-bottom:12px}
+.tool .grp{display:flex;flex-wrap:wrap;gap:.6ch;align-items:center}
+.tool input[type=range]{width:min(220px,40vw);accent-color:var(--pacc)}
+.tool output{color:var(--pfg);min-width:3ch;display:inline-block;font-variant-numeric:tabular-nums}
+.pb{background:none;border:1px solid var(--prule);border-radius:4px;padding:1px .8ch;cursor:pointer;color:var(--pdim)}
+.pb:hover{color:var(--pfg);border-color:var(--pfaint)}
+.pb[aria-pressed=true]{color:var(--pacc);border-color:var(--pacc)}
+.pb:focus-visible,.tool input:focus-visible{outline:2px solid var(--pacc);outline-offset:1px}
+.readout{color:var(--pfaint);font-variant-numeric:tabular-nums}
+
+/* terminal frame */
+.term-scroll{max-width:100%;overflow-x:auto;padding-bottom:6px}
+.term{font:14px/var(--lh) var(--mono);background:var(--term);color:var(--fg);border:1px solid var(--rule);border-radius:8px;width:max-content;box-shadow:0 18px 50px rgba(0,0,0,.35);color-scheme:dark}
+.titlebar{display:flex;align-items:center;gap:1ch;height:28px;padding:0 1.5ch;border-bottom:1px solid var(--rule);background:var(--chrome);border-radius:8px 8px 0 0;color:var(--faint);font-size:12px;white-space:nowrap;overflow:hidden}
+.dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:var(--raise);display:block}
+.screen{margin:0 1ch;display:flex;flex-direction:column;overflow:hidden}
+.tx{flex:1 1 0;min-height:calc(3*var(--lh));overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.fd{flex:0 0 auto;overflow:hidden;border-top:1px solid var(--rule)}
+.fbody{overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.fbody::-webkit-scrollbar{display:none}
+
+/* the character grid: one .l per terminal row, segments are flex items */
+.l{display:flex;height:var(--lh);white-space:pre;overflow:hidden}
+.l > *{flex:none}
+.l i{display:inline-block;width:1ch;font-style:normal;vertical-align:top}
+.l.tabrule{box-shadow:inset 0 -1px var(--rule)}
+.l.dim{color:var(--dim)}
+.b{background:none;border:0;padding:0;margin:0;cursor:pointer;height:var(--lh);line-height:var(--lh);white-space:pre;border-radius:2px;text-align:left}
+.b:hover{background:var(--raise)}
+.b:focus-visible{outline:1px solid var(--violet);outline-offset:0;background:var(--violet-bg)}
+.b:disabled{cursor:default;color:var(--faint)}.b:disabled:hover{background:none}
+.b .k{color:var(--faint)}
+.ti,.ts{height:var(--lh);background:var(--raise);border:0;border-bottom:1px solid var(--box);padding:0 .5ch;color:var(--fg);border-radius:0;font:inherit}
+.ti::placeholder{color:var(--faint)}
+.ti:focus,.ts:focus{outline:1px solid var(--violet);outline-offset:-1px}
+.ts{padding:0}
+
+.fg{color:var(--fg)}.dm{color:var(--dim)}.fa{color:var(--faint)}.f2{color:var(--faint2)}
+.v{color:var(--violet)}.pg{color:var(--link)}.ok{color:var(--green)}.gt{color:var(--amber)}.er{color:var(--red)}
+.h{color:var(--dim);font-weight:600}
+.lk{color:var(--link);text-decoration:underline dotted;text-underline-offset:3px}
+.bx{color:var(--box)}.bxr{color:#9a5a60}.bxv{color:var(--violet)}
+.k-read{color:var(--link)}.k-edit{color:var(--claude)}.k-shell{color:var(--fg)}.k-other{color:var(--dim)}
+.sel{color:var(--violet);background:var(--violet-bg)}
+.chip{color:var(--dim)}.chip.on{color:var(--violet);background:var(--violet-bg)}
+.on{color:var(--violet);text-decoration:underline;text-underline-offset:4px}
+.rec{color:var(--violet)}
+.pr{color:var(--violet)}
+.youd{color:#cbbfff}
+
+/* prompt */
+.prompt{flex:0 0 auto}
+.inbox{height:calc(2*var(--lh));border:1px solid var(--rule);border-radius:4px;display:flex;align-items:center;padding:0 1ch;gap:1ch}
+.inbox input{flex:1 1 auto;min-width:0;background:none;border:0;outline:0;color:var(--fg)}
+.inbox input::placeholder{color:var(--faint)}
+.stat{height:var(--lh);display:flex;gap:2ch;padding:0 1ch;color:var(--dim);white-space:nowrap;overflow:hidden}
+.stat .l2{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.stat .r{color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+.txl{white-space:pre;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.txl .c{color:var(--claude)}.txl.u{color:var(--faint)}
+
+/* notes below the frame */
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,46ch),1fr));gap:12px 4ch;margin-top:14px;max-width:150ch}
+.notes h2{font-size:12px;letter-spacing:.06em;color:var(--pdim);margin:0 0 4px;font-weight:600}
+.notes ul{margin:0;padding:0;list-style:none}
+.notes li{display:grid;grid-template-columns:12ch minmax(0,1fr);gap:0 1ch;color:var(--pfg)}
+.notes li + li{margin-top:2px}
+.tag{color:var(--pfaint);font-size:11px;padding-top:1px}
+.tag.real{color:#2f8a4a}
+@media (prefers-color-scheme: dark){.tag.real{color:var(--green)}}
+.unv{color:var(--pfaint);background:var(--ptag);border-radius:3px;padding:0 .5ch}
+.howto li{display:block}
+.notes .sw{background:#1b1b20;padding:0 .4ch;border-radius:2px}
+.howto b{font-weight:600}
+.sw{font-weight:700}
+</style>
+</head>
+<body>
+<div class="head">
+  <h1>Flightdeck live cards</h1>
+  <p>adlc-flightdeck · the band above the Claude Code prompt, now with live agent cards</p>
+</div>
+
+<div class="tool" role="group" aria-label="Demo controls">
+  <span class="grp"><label for="cols">width</label> <input type="range" id="cols" min="60" max="160" value="120" aria-describedby="colsv"> <output id="colsv">120</output> cols</span>
+  <span class="grp" role="group" aria-label="Width presets"><button class="pb" data-cols="72">72</button><button class="pb" data-cols="96">96</button><button class="pb" data-cols="120">120</button><button class="pb" data-cols="150">150</button></span>
+  <span class="grp" role="group" aria-label="Band height">height <button class="pb" data-h="band">band</button><button class="pb" data-h="open">open</button><button class="pb" data-h="max">max</button></span>
+  <span class="grp" role="group" aria-label="Scenario" id="scgrp">scenario</span>
+  <button class="pb" id="play" aria-pressed="false">play</button>
+  <span class="readout" id="readout"></span>
+</div>
+
+<div class="term-scroll">
+  <div class="term" id="term">
+    <div class="titlebar"><span class="dots"><i></i><i></i><i></i></span><span id="tbar">claude · vantagewebapps</span></div>
+    <div class="screen" id="screen">
+      <div class="tx" id="tx" aria-live="polite"></div>
+      <section class="fd" id="fd" aria-label="ADLC flightdeck"></section>
+      <div class="prompt">
+        <div class="inbox"><span>❯</span><input type="text" id="pin" aria-label="Prompt" autocomplete="off"></div>
+        <div class="stat"><span class="l2"><span class="v">▸▸</span> auto mode on (shift+tab to cycle)</span><span class="r">6m 40s · ↓ 214.3k tokens</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <section>
+    <h2>WHAT IS REAL / WHAT IS UNVERIFIED</h2>
+    <ul>
+      <li><span class="tag real">real</span>live ctx · out · steps, read from every model request of a subagent as it happens</li>
+      <li><span class="tag real">real</span>every tool call: the lane marks, a card's latest call, the detail's last 5</li>
+      <li><span class="tag real">real</span>message a running agent · dispatch any registered agent type · list the session's agents</li>
+      <li><span class="tag"><span class="unv">unverified</span></span>clocks ticking on their own without the band being redrawn</li>
+      <li><span class="tag"><span class="unv">unverified</span></span>whether a message reaches an agent mid-run or at its next idle, so the card only says "queued"</li>
+      <li><span class="tag">not offered</span>stopping an agent: a hand-off leaves the original running, so it says "message it to stop"</li>
+    </ul>
+  </section>
+  <section class="howto">
+    <h2>HOW TO READ THIS</h2>
+    <ul>
+      <li>The band sits on the prompt; transcript above, prompt below. Nothing docks to the side.</li>
+      <li>Card: <b>#id TASK · tier</b> + clock in the top border, then type · model, tokens, latest tool call, files vs plan.</li>
+      <li>Status: <span class="pg sw">◐</span> running <span class="ok sw">✓</span> landed <span class="er sw">✗</span> failed <span class="gt sw">⏸</span> waiting · <span class="gt sw">amber</span> surprise file · <span class="er sw">red</span> error or max tokens.</li>
+      <li>Lanes: one row per agent, shared time axis, right edge = now. <span class="k-read sw">▪</span> read <span class="k-edit sw">▪</span> edit <span class="k-shell sw">▪</span> shell <span class="k-other sw">▪</span> other <span class="sw fa">▫</span> model step <span class="v sw">›</span> your message.</li>
+      <li><b>message</b> opens one input row under the card; <b>open</b> shows the agent; <b>+ agent ▾</b> dispatches a new one.</li>
+      <li>At the gate, cards fold into the <b>AGENTS</b> grid; evidence first, options last (a / b / d).</li>
+      <li>Short on rows, blocks fold to <b>LABEL  gist ›</b>; click one to open it.</li>
+      <li>Layout follows the column count: &lt;84 one thing at a time, 84–109 two cards, ≥110 three cards and side-by-side detail.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* ======================================================================
+   CORE: pure state + layout. Every terminal row is an array of segments
+   whose widths are counted in columns, so layout is computed from the
+   column number alone (no CSS breakpoints). Runs in node for the
+   overflow test (test/overflow.mjs).
+   ====================================================================== */
+const CORE=(function(){
+const PH=['spec','architect','implement','review','ship'];
+const W=s=>{let n=0;for(const _ of String(s))n++;return n;};
+const sg=(t,c,o)=>Object.assign({t:String(t),c:c||''},o||{});
+const segW=s=>s.w!=null?s.w:(s.kids?lw(s.kids):W(s.t))+(s.br?2:0);
+function lw(l){let n=0;for(const s of l)n+=segW(s);return n;}
+function cut(s,n){s=String(s);if(n<=0)return'';const a=[...s];if(a.length<=n)return s;return n===1?'…':a.slice(0,n-1).join('')+'…';}
+function cutL(s,n){s=String(s);if(n<=0)return'';const a=[...s];if(a.length<=n)return s;return n===1?'…':'…'+a.slice(a.length-n+1).join('');}
+function fit(line,n){const out=[];let used=0;
+  for(const s of line){const w=segW(s);
+    if(used+w<=n){out.push(s);used+=w;continue;}
+    const room=n-used;if(room<=0)break;
+    if(s.w!=null){if(room>=4)out.push(Object.assign({},s,{w:room}));}
+    else if(s.kids){if(!s.br){const k=fit(s.kids,room);if(k.length)out.push(Object.assign({},s,{kids:k}));}}
+    else if(!s.br)out.push(Object.assign({},s,{t:s.path?cutL(s.t,room):cut(s.t,room)}));
+    break;}
+  return out;}
+function pad(line,n,ch,c){const l=fit(line,n);const r=n-lw(l);if(r>0)l.push(sg((ch||' ').repeat(r),c||''));return l;}
+function lr(left,right,n,ch,c){const R=lw(right)>n?fit(right,n):right;const rw=lw(R);
+  const L=fit(left,Math.max(0,n-rw-(left.length&&rw?1:0)));const g=n-lw(L)-rw;
+  return [...L,...(g>0?[sg((ch||' ').repeat(g),c||'')]:[]),...R];}
+function hcat(parts,sep){const h=Math.max(...parts.map(p=>p.lines.length));const out=[];
+  for(let i=0;i<h;i++){const l=[];parts.forEach((p,j)=>{if(j)l.push(...sep.map(s=>Object.assign({},s)));l.push(...pad(p.lines[i]||[],p.w));});out.push(l);}
+  return out;}
+function wrap(text,n){const out=[];let cur='';for(const w0 of String(text).split(/\s+/)){let w=w0;
+  while(W(w)>n){if(cur){out.push(cur);cur='';}out.push(w.slice(0,n));w=w.slice(n);}
+  if(!cur)cur=w;else if(W(cur)+1+W(w)<=n)cur+=' '+w;else{out.push(cur);cur=w;}}
+  if(cur)out.push(cur);return out;}
+const L=(segs,cls)=>{segs.cls=cls;return segs;};
+const fmtT=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const fmtK=n=>n>=10000?Math.round(n/1000)+'k':n>=1000?(n/1000).toFixed(1).replace(/\.0$/,'')+'k':String(Math.round(n));
+const btn=(t,c,a,v,o)=>sg(t,'b '+(c||''),Object.assign({a,v:v==null?'':String(v)},o||{}));
+const kbtn=(kids,c,a,v,o)=>Object.assign({t:'',c:'b '+(c||''),kids,a,v:v==null?'':String(v)},o||{});
+function rnd(seed){let s=seed>>>0;return function(){s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+
+/* ---------------- data ---------------- */
+const TYPES=['architecture-adversary','architecture-reviewer','codebase-explorer','correctness-reviewer','decision-maker','design-system-auditor','health-auditor','performance-scanner','quality-reviewer','reflector','task-implementer','ui-reviewer','general-purpose','Explore'];
+const MODEL=t=>({'architecture-adversary':'opus','architecture-reviewer':'opus','decision-maker':'opus','reflector':'opus','Explore':'haiku','codebase-explorer':'haiku'})[t]||'sonnet';
+const REQS={'033':{id:'REQ-sf-033',title:'paper slot reorder'},'034':{id:'REQ-sf-034',title:'pin stories with their paper'},'035':{id:'REQ-sf-035',title:'e-paper preview thumbnails'}};
+const RK=['033','034','035'];
+const TASKS={
+ 'TASK-001':{req:'034',tier:1,text:'Add a pinned_at column to stories with a migration; existing rows stay null.',plan:['src/db/migrations/0042_pinned_at.sql','src/stories/model.ts'],sur:[]},
+ 'TASK-002':{req:'034',tier:1,text:'Pin and unpin endpoints. Only editors may pin; reporters get 403.',plan:['src/api/pins.ts','src/stories/pin.ts','src/api/pins.test.ts'],sur:[]},
+ 'TASK-003':{req:'034',tier:1,text:'Pin badge on the story card, coloured from the design-system pin token.',plan:['src/ui/PinBadge.tsx','src/ui/StoryCard.css'],sur:[]},
+ 'TASK-004':{req:'034',tier:2,text:'Retry the paper publish while the pin lock is busy: exponential backoff from 200 ms, honour Retry-After, give up after 5 attempts and show the reason on the paper.',plan:['src/retry/policy.ts','src/papers/publish.ts','src/retry/policy.test.ts','src/papers/publish.test.ts'],sur:['src/config/defaults.ts']},
+ 'TASK-005':{req:'034',tier:2,text:'Publish reads the pin flag inside the paper lock and keeps pinned stories in their slot.',plan:['src/papers/pins-for-paper.ts','src/papers/publish.ts','src/papers/pins-for-paper.test.ts'],sur:[]},
+ 'TASK-006':{req:'034',tier:2,text:'Unpinning restores normal ordering without recomputing every slot.',plan:['src/stories/order.ts','src/stories/order.test.ts'],sur:['src/stories/legacy/reorder-v1.ts']},
+ 'TASK-007':{req:'034',tier:3,text:'End to end: pin a story, publish its paper, the story is in the e-paper.',plan:['e2e/pin-paper.spec.ts'],sur:[]},
+ 'TASK-008':{req:'034',tier:2,text:'Audit log records pin and unpin with the editor id.',plan:['src/audit/log.ts','src/audit/log.test.ts'],sur:[]},
+ 'TASK-009':{req:'034',tier:2,text:'Pinned list endpoint returns 500 stories in under 200 ms.',plan:['src/api/pinned-list.ts','src/db/queries/pinned.sql'],sur:[]},
+ 'TASK-010':{req:'034',tier:2,text:'Pin badge layout at 390 px: no horizontal scroll on the card row.',plan:['src/ui/StoryCard.css','src/ui/PinBadge.tsx'],sur:[]},
+ 'TASK-011':{req:'034',tier:2,text:'Pinned stories keep their slot when a paper is republished.',plan:['src/papers/republish.ts','src/papers/republish.test.ts'],sur:[]}
+};
+const RF=['src/stories/pin.ts','src/api/pins.ts','src/stories/order.ts','src/papers/publish.ts','src/retry/policy.ts','src/ui/PinBadge.tsx','src/ui/StoryCard.css','src/audit/log.ts','src/db/migrations/0042_pinned_at.sql','src/papers/pins-for-paper.ts'];
+const EF=['src/epaper/render.ts','src/epaper/pages.ts','src/cdn/thumbs.ts','src/papers/model.ts','src/epaper/preview.tsx','docs/cdn.md'];
+const FIND=[['M1','major','src/stories/pin.ts',42,'pinned stories never go public with their paper'],['M2','major','src/ui/StoryCard.css',88,'card row scrolls sideways at 390px'],['m1','minor','src/stories/pin.ts',67,'pinned_at set in two places; one skips the audit log'],['m9','minor','src/papers/publish.ts',51,'publish reads pins without the paper lock']];
+const FILES=[['src/stories/pin.ts','planned','+58 −12'],['src/papers/publish.ts','planned','+11 −4'],['src/config/defaults.ts','surprise','+4 −0'],['src/audit/log.ts','surprise','+6 −1']];
+
+function pool(a){
+  const T=a.task&&TASKS[a.task];
+  if(T){const ed=T.plan.filter(f=>!/test|spec/.test(f)).concat(T.sur);const ts=T.plan.filter(f=>/test|spec/.test(f));
+    return [[4,'Read',T.plan.concat(T.sur),'read'],[2,'Grep',['"lockPaper"','"pinned_at"','"publishPaper"','"Retry-After"'],'read'],[3,'Edit',ed,'edit'],[1,'Write',ts.length?ts:ed,'edit'],[2,'Bash',['npm test','npx tsc --noEmit','npm run lint'],'shell'],[1,'TodoWrite',['3 items'],'other']];}
+  if(/review|scanner|auditor|adversary|decision|reflector|health/.test(a.type)){const sh=a.type.split('-')[0];
+    return [[5,'Read',RF,'read'],[2,'Grep',['"pinned_at"','"lockPaper"','"Retry-After"'],'read'],[1,'Bash',['git diff --stat main...HEAD','git log -5 --oneline'],'shell'],[1,'Write',[`specs/${REQS[a.req].id}/review/${sh}-findings.md`],'edit']];}
+  return [[5,'Read',EF,'read'],[3,'Glob',['src/epaper/**/*.ts','src/cdn/**'],'read'],[2,'Grep',['"thumbnail"','"renderPage"'],'read'],[1,'WebFetch',['cdn image resize docs'],'other']];
+}
+function step(a,t){
+  a.steps++;a.ctx=Math.min(a.ctx+400+Math.floor(a.rng()*900),196000);a.out+=120+Math.floor(a.rng()*420);
+  a.next=t+3+Math.floor(a.rng()*4);
+  if(a.rng()<0.14){a.calls.push({at:t,k:'none'});return;}
+  let tw=0;for(const p of a.pool)tw+=p[0];let r=a.rng()*tw,p=a.pool[0];for(const q of a.pool){if((r-=q[0])<0){p=q;break;}}
+  const arg=p[2][Math.floor(a.rng()*p[2].length)];
+  const err=p[3]==='shell'&&a.rng()<0.2;
+  pushCall(a,{at:t,tool:p[1],arg,k:p[3],err});
+}
+function pushCall(a,c){c.path=/[\/.]/.test(c.arg)&&!/\s/.test(c.arg)&&!/^"/.test(c.arg);a.calls.push(c);
+  if(c.k==='edit'){const f=a.files[c.arg]||(a.files[c.arg]={a:0,d:0});f.a+=2+Math.floor(a.rng()*14);f.d+=Math.floor(a.rng()*5);}
+  if(c.tool==='Read')a.read.add(c.arg);}
+function agent(S,o){
+  const isImpl=!!o.task,isRev=/review|scanner|auditor|adversary/.test(o.type);
+  const a=Object.assign({model:MODEL(o.type),out:0,steps:0,calls:[],files:{},read:new Set(),msgs:[],status:'run',t1:null,tier:o.task?TASKS[o.task].tier:null},o);
+  a.rng=rnd(o.id*131+(o.seed||7));a.pool=pool(a);
+  a.ctx=o.ctx0||(isImpl?24000:isRev?31000:9000)+Math.floor(a.rng()*5000);
+  const end=o.t1!=null?o.t1:o.waitFrom!=null?o.waitFrom:S.now;a.next=a.t0+2;
+  while(a.next<=end)step(a,a.next);
+  if(o.tail){const mx=Math.max(...o.tail.map(x=>x[0]));a.calls=a.calls.filter(c=>c.at<end-mx-1);for(const[dt,tool,arg,k,err]of o.tail){pushCall(a,{at:end-dt,tool,arg,k,err:!!err});}a.calls.sort((x,y)=>x.at-y.at);}
+  if(o.filesSet)a.files=JSON.parse(JSON.stringify(o.filesSet));
+  if(o.ctxSet)a.ctx=o.ctxSet;if(o.outSet)a.out=o.outSet;if(o.stepsSet)a.steps=o.stepsSet;
+  return a;
+}
+function land(a,t){a.status='ok';a.t1=t;}
+function fail(a,t){a.status='fail';a.t1=t;
+  if(a.failWhy==='max'){a.max=true;a.out=Math.max(a.out,32000);}
+  else pushCall(a,{at:t,tool:'Bash',arg:'npm test',k:'shell',err:true});}
+
+/* ---------------- scenarios ---------------- */
+const SC=['impl3','impl7','review','gate','sprint'];
+const SCN={impl3:'implement · 3 agents',impl7:'implement · 7 agents (lanes)',review:'review · 5 reviewers',gate:'review gate (landed)',sprint:'sprint · 3 REQs (live view)'};
+function scenario(sc,keep){
+  keep=keep||{};
+  const S={sc,now:400,agents:[],h:keep.h||'open',cols:keep.cols||120,rows:keep.rows||36,view:'phase',req:'034',tab:2,nPage:null,
+    open:null,sel:null,msgFor:null,msgDraft:'',form:null,unfold:null,lanes:'auto',tierOpen:{},cleared:null,revise:false,reviseDraft:'',tasksTot:7,ph:{}};
+  S.ph['033']=['done','done','done','done','done'];
+  S.ph['035']=['run','todo','todo','todo','todo'];
+  const A=o=>{const a=agent(S,o);S.agents.push(a);return a;};
+  const tier1=(n)=>{['TASK-001','TASK-002','TASK-003'].slice(0,n).forEach((t,i)=>A({id:i+1,req:'034',phase:2,type:'task-implementer',task:t,t0:4+i*3,t1:196+i*31,status:'ok'}));};
+  const explorer=(id,t0)=>A({id,req:'035',phase:0,type:'codebase-explorer',t0:t0});
+  if(sc==='impl3'){
+    S.ph['034']=['done','done','run','todo','todo'];S.tab=2;
+    tier1(3);
+    A({id:4,req:'034',phase:2,type:'task-implementer',task:'TASK-004',t0:328,ctx0:27000,
+       tail:[[6,'Edit','src/retry/policy.ts','edit'],[2,'Bash','npm test','shell',1]],
+       filesSet:{'src/retry/policy.ts':{a:58,d:12},'src/papers/publish.ts':{a:21,d:9},'src/retry/policy.test.ts':{a:64,d:0},'src/config/defaults.ts':{a:4,d:0}},ctxSet:48000,outSet:6200,stepsSet:14});
+    A({id:5,req:'034',phase:2,type:'task-implementer',task:'TASK-005',t0:318,landAt:415});
+    A({id:6,req:'034',phase:2,type:'task-implementer',task:'TASK-006',t0:322,failAt:409,failWhy:'test',
+       failMsg:'npm test exited 1 three times: order.test.ts › unpin keeps slot 3 (expected 3, got 7). Stopped.'});
+    explorer(20,250);
+  } else if(sc==='impl7'){
+    S.ph['034']=['done','done','run','todo','todo'];S.tab=2;S.tasksTot=11;
+    tier1(3);
+    A({id:4,req:'034',phase:2,type:'task-implementer',task:'TASK-004',t0:300,tail:[[4,'Edit','src/retry/policy.ts','edit']]});
+    A({id:5,req:'034',phase:2,type:'task-implementer',task:'TASK-005',t0:296,landAt:409});
+    A({id:6,req:'034',phase:2,type:'task-implementer',task:'TASK-006',t0:298,t1:372,status:'fail',failWhy:'test',
+       failMsg:'npm test exited 1 three times: order.test.ts › unpin keeps slot 3 (expected 3, got 7). Stopped.',tail:[[10,'Bash','npm test','shell',1],[5,'Bash','npm test','shell',1],[0,'Bash','npm test','shell',1]]});
+    A({id:7,req:'034',phase:2,type:'task-implementer',task:'TASK-008',t0:303});
+    A({id:8,req:'034',phase:2,type:'task-implementer',task:'TASK-009',t0:301,t1:381,status:'ok'});
+    A({id:9,req:'034',phase:2,type:'task-implementer',task:'TASK-010',t0:305});
+    A({id:10,req:'034',phase:2,type:'task-implementer',task:'TASK-011',t0:299,failAt:416,failWhy:'max',ctxSet:58000,outSet:29400});
+    explorer(20,250);
+  } else if(sc==='review'||sc==='gate'){
+    S.ph['034']=['done','done','done',sc==='gate'?'gate':'run','todo'];S.tab=3;S.now=300;
+    const g=sc==='gate';
+    A({id:8,req:'034',phase:3,type:'correctness-reviewer',t0:160,t1:271,status:'ok',verdict:{f:4,M:1}});
+    A({id:9,req:'034',phase:3,type:'quality-reviewer',t0:162,verdict:{f:6,M:0},...(g?{t1:292,status:'ok'}:{landAt:307})});
+    A({id:10,req:'034',phase:3,type:'architecture-reviewer',t0:165,verdict:{f:2,M:0},...(g?{t1:288,status:'ok'}:{}),
+       msgs:g?[{at:74,text:'focus on the paper lock; skip naming nits',state:'queued'}]:[]});
+    A({id:11,req:'034',phase:3,type:'ui-reviewer',t0:168,verdict:{f:3,M:1},...(g?{t1:296,status:'ok'}:{status:'wait',waitFrom:241,waitWhy:'dev server :5173 not up'})});
+    A({id:12,req:'034',phase:3,type:'performance-scanner',t0:171,failWhy:'max',...(g?{t1:283,status:'fail',ctxSet:61000,outSet:32000,max:true}:{failAt:312,ctxSet:59000,outSet:30100})});
+    if(g)A({id:13,req:'034',phase:3,type:'design-system-auditor',t0:230,t1:298,status:'ok',dispatched:true,instr:'check the pin badge uses tokens',verdict:{f:1,M:0}});
+    explorer(20,150);
+  } else if(sc==='sprint'){
+    S.ph['033']=['done','done','done','run','todo'];
+    S.ph['034']=['done','done','run','todo','todo'];S.tab=2;S.view='live';
+    A({id:14,req:'033',phase:3,type:'correctness-reviewer',t0:262,verdict:{f:2,M:0},landAt:412});
+    A({id:15,req:'033',phase:3,type:'quality-reviewer',t0:265,verdict:{f:5,M:1}});
+    A({id:16,req:'033',phase:3,type:'ui-reviewer',t0:270,verdict:{f:1,M:0}});
+    tier1(3);
+    A({id:4,req:'034',phase:2,type:'task-implementer',task:'TASK-004',t0:300,ctxSet:61000});
+    A({id:5,req:'034',phase:2,type:'task-implementer',task:'TASK-005',t0:296,failAt:418,failWhy:'max'});
+    A({id:6,req:'034',phase:2,type:'task-implementer',task:'TASK-006',t0:298,t1:372,status:'fail',failWhy:'test',
+       failMsg:'npm test exited 1 three times: order.test.ts › unpin keeps slot 3 (expected 3, got 7). Stopped.',tail:[[0,'Bash','npm test','shell',1]]});
+    explorer(20,330);
+    A({id:21,req:'035',phase:0,type:'Explore',t0:336});
+    S.agents.forEach(a=>{if(a.id!==4)a.ctx=Math.min(a.ctx,58000);});
+  }
+  return S;
+}
+function tick(S){
+  S.now+=1;
+  for(const a of S.agents){
+    if(a.status!=='run')continue;
+    while(a.next<=S.now)step(a,a.next);
+    if(a.failWhy==='max'&&a.failAt!=null)a.out=Math.min(a.out+500,31900);
+    if(a.landAt!=null&&S.now>=a.landAt)land(a,S.now);
+    else if(a.failAt!=null&&S.now>=a.failAt)fail(a,S.now);
+  }
+}
+
+/* ---------------- derived ---------------- */
+const byId=(S,id)=>S.agents.find(a=>a.id===+id);
+const flying=a=>a.status==='run'||a.status==='wait';
+function activePh(S,r){const p=S.ph[r];const i=p.findIndex(x=>x==='run'||x==='gate');return i<0?4:i;}
+const phaseAgents=(S,r,i)=>S.agents.filter(a=>a.req===r&&a.phase===i);
+const GL={run:['◐','pg'],ok:['✓','ok'],fail:['✗','er'],wait:['⏸','gt']};
+const gseg=a=>sg(GL[a.status][0],GL[a.status][1]);
+const MK={done:['✓','ok'],gate:['●','gt'],run:['◐','pg'],todo:['○','fa']};
+const mk=st=>sg(MK[st][0],MK[st][1]);
+const clockOf=(S,a)=>fmtT((a.t1!=null?a.t1:S.now)-a.t0);
+const isRev=a=>/review|scanner|auditor|adversary/.test(a.type);
+function title(a){if(a.task)return a.dispatched?`${a.task} · ${a.type}`:`${a.task} · tier ${a.tier}`;return a.type;}
+const label=a=>a.task||a.type;
+function fdH(S){const fm=Math.floor(S.rows/2)-3;return S.h==='band'?1:S.h==='open'?Math.min(14,fm):fm;}
+function tasksDone(S){return new Set(S.agents.filter(a=>a.task&&a.status==='ok'&&a.req==='034').map(a=>a.task)).size;}
+function totals(S){const t={fly:0,ok:0,fail:0,peak:0};for(const a of S.agents){if(flying(a))t.fly++;else if(a.status==='ok')t.ok++;else t.fail++;t.peak=Math.max(t.peak,a.ctx);}return t;}
+
+/* ---------------- small row builders ---------------- */
+function hl(lab,extra){return [sg(lab,'h'),...(extra?[sg(' · '+extra,'fa')]:[])];}
+function tokSegs(a,short){const s=[sg(`ctx ${fmtK(a.ctx)} · `,'dm'),a.max?sg(`out ${fmtK(a.out)} max`,'er'):sg(`out ${fmtK(a.out)}`,'dm')];
+  if(!short)s.push(sg(` · ${a.steps} steps`,'dm'));return s;}
+const realCalls=a=>a.calls.filter(c=>c.k!=='none');
+function pathBtn(p,c,o){return btn(p,'lk '+(c||''),'path',p,Object.assign({path:true,lab:'open '+p+' in editor'},o||{}));}
+function callSegs(c,n,nt){const nm=c.tool+' ',ew=c.err?2:0,room=n-W(nm)-ew;
+  if(room<3)return fit([sg(c.tool,'fg'),...(c.err?[sg(' ✗','er')]:[])],n);
+  const out=[sg(nm,'fg'),c.path?pathBtn(cutL(c.arg,room),'',{v:c.arg,nt}):sg(cut(c.arg,room),'dm')];
+  if(c.err)out.push(sg(' ✗','er'));return out;}
+function toolsLine(a,n){const cs=realCalls(a).slice(-2);if(!cs.length)return [sg('no tool calls yet','fa')];
+  if(cs.length===2){const x=callSegs(cs[0],999,1),y=callSegs(cs[1],999,1);if(lw(x)+3+lw(y)<=n)return [...x,sg(' · ','fa'),...y];}
+  return callSegs(cs[cs.length-1],n,1);}
+function verdictSegs(a){
+  if(a.status==='fail')return [sg('✗ failed · ','er'),sg(a.failWhy==='max'?'max tokens':'npm test exit 1','er')];
+  if(a.task){const T=TASKS[a.task];const p=T.plan.filter(f=>a.files[f]).length;return [sg('✓ landed','ok'),sg(` · ${Math.max(p,T.plan.length)}/${T.plan.length} planned · tests pass`,'dm')];}
+  if(a.verdict)return [sg('✓ landed','ok'),sg(` · ${a.verdict.f} finding${a.verdict.f===1?'':'s'} · `,'dm'),sg(`${a.verdict.M} major`,a.verdict.M?'er':'dm')];
+  return [sg('✓ landed','ok'),sg(` · read ${a.read.size} files`,'dm')];}
+function progSegs(S,a){
+  if(a.status==='ok'||a.status==='fail')return verdictSegs(a);
+  if(a.status==='wait')return [sg('⏸ waiting · ','gt'),sg(a.waitWhy||'','dm')];
+  if(a.task){const T=TASKS[a.task];const touched=Object.keys(a.files);const p=T.plan.filter(f=>a.files[f]).length;const s=touched.filter(f=>!T.plan.includes(f)).length;
+    return [sg(`${p}/${T.plan.length} planned`,'dm'),...(s?[sg(' · ','dm'),sg(`${s} surprise${s>1?'s':''}`,'gt')]:[])];}
+  if(isRev(a))return [sg(`read ${a.read.size}/${RF.length} files · ${Math.floor(a.steps/8)} findings so far`,'dm')];
+  return [sg(`read ${a.read.size} files · ${Math.min(5,1+Math.floor(a.steps/7))} of 5 areas`,'dm')];}
+function msgLine(S,a,m,n){const pre=`you · ${fmtT(m.at)} · "`,suf=`" · ${m.state}`;const room=Math.max(4,n-W(pre)-W(suf));
+  return [sg(pre,'dm'),sg(cut(m.text,room),'dm'),sg(suf,'dm')];}
+function extras(S,a,n){const x=[];
+  if(a.dispatched)x.push([sg('you dispatched','youd'),sg(a.instr?` · "${a.instr}"`:a.handFrom?` · takes over from #${a.handFrom}`:'','dm')]);
+  if(a.handedTo&&flying(a))x.push([sg(`handed to #${a.handedTo} · still running — message it to stop`,'fa')]);
+  if(a.msgs.length)x.push(msgLine(S,a,a.msgs[a.msgs.length-1],n));
+  return x;}
+const bcOf=(S,a)=>a.status==='fail'?'bxr':(S.open===a.id||S.msgFor===a.id)?'bxv':'bx';
+
+/* ---------------- cards ---------------- */
+function card(S,a,w){
+  const n=w-4,bc=bcOf(S,a);
+  const top=[sg('┌─ ',bc),...lr([sg('#'+a.id,'fg'),sg(' '+title(a),'fg'),sg(' ')],[sg(' '),gseg(a),sg(' '+clockOf(S,a),'dm')],w-6,'─',bc),sg(' ─┐',bc)];
+  const body=[[sg(`${a.type} · ${a.model}`,'dm')],tokSegs(a),toolsLine(a,n),progSegs(S,a),...extras(S,a,n)];
+  const foot=flying(a)?[btn('message','','msg',a.id,{k:'msg'+a.id}),sg(' · ','fa'),btn('open','','open',a.id,{k:'open'+a.id})]:[btn('open','','open',a.id,{k:'open'+a.id})];
+  const bottom=[sg('└─ ',bc),...lr([...foot,sg(' ')],[],w-4,'─',bc),sg('┘',bc)];
+  return {bc,w,top,body:body.map(l=>[sg('│ ',bc),...pad(l,n),sg(' │',bc)]),bottom};}
+function cardGroup(S,list,c){
+  const per=c>=110?3:2,w=Math.floor((c-(per-1))/per),out=[];
+  for(let i=0;i<list.length;i+=per){
+    const ch=list.slice(i,i+per).map(a=>card(S,a,w));const h=Math.max(...ch.map(k=>k.body.length));
+    const parts=ch.map(k=>{const b=k.body.slice();while(b.length<h)b.push([sg('│',k.bc),sg(' '.repeat(w-2)),sg('│',k.bc)]);return {w,lines:[k.top,...b,k.bottom]};});
+    out.push(...hcat(parts,[sg(' ')]));
+    const m=list.slice(i,i+per).find(a=>a.id===S.msgFor);if(m)out.push(msgRow(S,m,c));
+  }
+  return out;}
+function ccard(S,a,c){
+  const bc=bcOf(S,a),n=c-2,out=[];
+  out.push([sg('┌ ',bc),...lr([gseg(a),sg(` #${a.id} ${title(a)}`,'fg')],[sg(clockOf(S,a),'dm')],n)]);
+  for(const x of extras(S,a,n))out.push([sg('│ ',bc),...pad(x,n)]);
+  const acts=flying(a)?[btn('message','','msg',a.id,{k:'msg'+a.id}),sg(' · ','fa'),btn('open','','open',a.id,{k:'open'+a.id})]:[btn('open','','open',a.id,{k:'open'+a.id})];
+  let left;
+  if(flying(a)&&a.status==='run'){const t=tokSegs(a,1);const room=n-lw(acts)-1-lw(t)-3;const cs=realCalls(a);
+    left=[...t,...(cs.length&&room>=8?[sg(' · ','fa'),...callSegs(cs[cs.length-1],room,1)]:[])];}
+  else left=progSegs(S,a);
+  out.push([sg('└ ',bc),...lr(left,acts,n)]);
+  if(S.msgFor===a.id)out.push(msgRow(S,a,c));
+  return out;}
+function msgRow(S,a,w){
+  const pre=[sg('to ','dm'),sg(`#${a.id} ${label(a)}`,'v'),sg(' › ','v')];
+  const tail=[sg(' '),btn('send','','send',a.id,{br:1,k:'send'}),sg(' '),btn('×','dm','msgx',a.id,{lab:'cancel message',k:'msgx'})];
+  const iw=Math.max(8,w-lw(pre)-lw(tail));
+  return fit([...pre,{t:'',c:'',w:iw,inp:{id:'m-in',value:S.msgDraft,ph:"stop after policy.ts, don't touch the tests",lab:'message to agent #'+a.id}},...tail],w);}
+
+/* ---------------- lanes ---------------- */
+function laneGeom(w){const idW=4,labW=Math.max(8,Math.min(24,Math.floor(w*0.2)));return {idW,labW,M:w-idW-labW-10};}
+function laneRows(S,agents,key){
+  /* returns [{rule..}|{lane:a}] with earlier fully-landed tiers collapsed */
+  const rows=[];const tiers=[...new Set(agents.map(a=>a.tier==null?99:a.tier))].sort((x,y)=>x-y);
+  const tiered=agents.some(a=>a.tier!=null);
+  const cur=Math.max(...agents.filter(flying).map(a=>a.tier==null?0:a.tier),0);
+  for(const t of tiers){const list=agents.filter(a=>(a.tier==null?99:a.tier)===t);
+    const done=list.every(a=>!flying(a));const tk=key+':'+t;
+    const coll=t!==99&&t<cur&&done&&!S.tierOpen[tk];
+    if(tiered)rows.push({rule:t,list,coll,tk});
+    if(!coll)list.forEach(a=>rows.push({lane:a}));}
+  return rows;}
+function axisFor(S,agents,M){const vis=agents.length?agents:[{t0:S.now-60}];const t0=Math.min(...vis.map(a=>a.t0))-1;const span=Math.max(20,S.now-t0+1);return {t0,span,b:span/M,M};}
+function laneRow(S,a,g,ax,selAct){
+  const sel=selAct==='sel'?S.sel===a.id:S.open===a.id;
+  const lab=pad([sg('#'+a.id)],g.idW).map(s=>s.t).join('')+cut(label(a)+(a.dispatched?' ·you':''),g.labW).padEnd(g.labW);
+  const M=g.M,arr=new Array(M).fill(' '),cls=new Array(M).fill('');
+  const ci=t=>Math.max(0,Math.min(M-1,Math.floor((t-ax.t0)/ax.b)));
+  const end=a.t1!=null?a.t1:S.now;
+  if(end>=ax.t0)for(let i=ci(Math.max(a.t0,ax.t0));i<=ci(end);i++){arr[i]='·';cls[i]='f2';}
+  for(const c of a.calls){if(c.at<ax.t0)continue;const i=ci(c.at);
+    if(c.err){arr[i]='✗';cls[i]='er';}
+    else if(c.k==='none'){if(cls[i]==='f2'){arr[i]='▫';cls[i]='fa';}}
+    else if(cls[i]!=='er'){arr[i]='▪';cls[i]='k-'+c.k;}}
+  for(const m of a.msgs){const t=a.t0+m.at;if(t>=ax.t0){const i=ci(t);arr[i]='›';cls[i]='v';}}
+  if(a.status==='ok'){const i=ci(a.t1);arr[i]='✓';cls[i]='ok';}
+  if(a.status==='fail'){const i=ci(a.t1);arr[i]='✗';cls[i]='er';}
+  const ms=[];for(let i=0;i<M;i++){const last=ms[ms.length-1];if(last&&last.c===cls[i])last.t+=arr[i];else ms.push(sg(arr[i],cls[i]));}
+  return [btn(lab,sel?'sel':'fg',selAct,a.id,{k:'lane'+a.id,lab:'agent #'+a.id+' '+label(a)}),sg('│','bx'),...ms,sg('│','v'),sg(' '+clockOf(S,a).padStart(5),'dm'),sg(' '),gseg(a)];}
+function ruleRow(S,r,w){
+  const fl=r.list.filter(flying).length,ok=r.list.filter(a=>a.status==='ok').length,fa=r.list.filter(a=>a.status==='fail').length;
+  const name=r.rule===99?'you dispatched':`tier ${r.rule}`;
+  if(r.coll)return lr([sg('── ','bx'),btn(`${name} · ${ok} landed ✓ ›`,'dm','tier',r.tk,{k:'tier'+r.tk})],[],w,'─','bx');
+  const bits=[sg('── ','bx'),sg(name,'dm')];
+  if(fl)bits.push(sg(' · ','fa'),sg(`◐ ${fl}`,'pg'));if(ok)bits.push(sg(' · ','fa'),sg(`✓ ${ok}`,'ok'));if(fa)bits.push(sg(' · ','fa'),sg(`✗ ${fa}`,'er'));
+  bits.push(sg(' '));
+  return lr(bits,[],w,'─','bx');}
+function axisRow(g,ax){return [sg(' '.repeat(g.idW+g.labW)),...lr([sg('└','bx'),sg('−'+fmtT(ax.span),'fa'),sg(' ')],[sg(' now','v'),sg('┘','v')],g.M+2,'─','bx')];}
+function lanesLines(S,agents,w,selAct,key){
+  const g=laneGeom(w),rows=laneRows(S,agents,key);
+  const vis=rows.filter(r=>r.lane).map(r=>r.lane);const ax=axisFor(S,vis,g.M);
+  const out=rows.map(r=>r.lane?laneRow(S,r.lane,g,ax,selAct):ruleRow(S,r,w));
+  out.push(axisRow(g,ax));return out;}
+const KEY=[sg('▪','k-read'),sg('read ','fa'),sg('▪','k-edit'),sg('edit ','fa'),sg('▪','k-shell'),sg('shell ','fa'),sg('▪','k-other'),sg('other','fa')];
+
+/* ---------------- + agent form ---------------- */
+function formLines(S,w){
+  const F=S.form,bar=sg('│ ','v'),out=[];
+  out.push([sg('+ AGENT','h'),sg(F.from?` · hand off from #${F.from} ${label(byId(S,F.from))}`:' · dispatch on demand','fa')]);
+  out.push([bar,sg('type   ','dm'),{t:'',c:'',w:Math.min(26,w-9),sel:{id:'f-type',opts:TYPES,value:F.type,lab:'agent type'}}]);
+  if(F.where==='live')out.push([bar,sg('REQ    ','dm'),{t:'',c:'',w:Math.min(14,w-9),sel:{id:'f-req',opts:RK.map(r=>REQS[r].id),value:REQS[F.req].id,lab:'REQ'}}]);
+  const tasks=Object.keys(TASKS).filter(t=>TASKS[t].req===F.req);
+  const sc=[['req','this REQ'],['task','a TASK'],['none','none']].flatMap(([v,t],i)=>[...(i?[sg(' ')]:[]),btn(t,F.scope===v?'pr':'','scope',v,{br:1,pr:F.scope===v,k:'sc'+v})]);
+  const tsel=F.scope==='task'?(tasks.length?[{t:'',c:'',w:11,sel:{id:'f-task',opts:tasks,value:F.task,lab:'task'}}]:[sg('no tasks yet','fa')]):[];
+  const r2=[bar,sg('scope  ','dm'),...sc];
+  if(tsel.length&&lw(r2)+1+lw(tsel)<=w)out.push([...r2,sg(' '),...tsel]);else{out.push(r2);if(tsel.length)out.push([bar,sg('task   ','dm'),...tsel]);}
+  out.push([bar,sg('do     ','dm'),{t:'',c:'',w:Math.max(10,w-9),inp:{id:'f-instr',value:F.instr,ph:'one instruction line',lab:'instruction'}}]);
+  out.push([bar,sg('       '),btn('dispatch','rec','dispatch','',{br:1,k:'dispatch'}),sg(' '),btn('cancel','','fcancel','',{br:1,k:'fcancel'})]);
+  return out;}
+function newForm(S,where,req){const i=activePh(S,req);
+  return {where,req,type:i===2?'task-implementer':i===3?'correctness-reviewer':'codebase-explorer',scope:'req',task:Object.keys(TASKS).find(t=>TASKS[t].req===req&&t>='TASK-004')||null,instr:'',from:null};}
+
+/* ---------------- fold engine ---------------- */
+function stack(S,blocks,avail,w){
+  const fb=blocks.filter(b=>!b.nofold),fold=new Set(fb.map(b=>b.key)),U=S.unfold;
+  const cost=()=>{let n=0;blocks.forEach((b,i)=>{const f=fold.has(b.key);if(i>0&&!f)n++;n+=f?1:b.lines.length;});return n;};
+  const order=fb.slice().sort((x,y)=>((y.key===U)-(x.key===U))||(y.imp-x.imp));
+  for(const b of order){fold.delete(b.key);if(cost()>avail&&b.key!==U)fold.add(b.key);}
+  const out=[];
+  blocks.forEach((b,i)=>{const f=fold.has(b.key);if(i>0&&!f)out.push([]);
+    if(f)out.push(fit([btn(b.label,'h','unfold',b.key,{k:'uf'+b.key}),sg('  '),sg(b.gist,'fa'),sg(' ›','fa')],w));else out.push(...b.lines);});
+  return out;}
+
+/* ---------------- pages ---------------- */
+function gateRow(kind,text){const m={run:['◐','pg'],gate:['●','gt'],done:['✓','ok'],todo:['○','fa']}[kind];return [sg('GATE','h'),sg(' '),sg(m[0],m[1]),sg(' '+text,'dm')];}
+function soFar(S,r,i,c){
+  const ag=phaseAgents(S,r,i);const out=[];
+  const tiered=ag.some(a=>a.tier!=null);
+  const cur=Math.max(0,...ag.filter(flying).map(a=>a.tier||0));
+  let cardList=tiered?ag.filter(a=>a.tier===cur||a.tier==null||(a.dispatched)):ag;
+  if(!cardList.length)cardList=ag;
+  const cap=c>=110?6:4;
+  const mode=S.lanes!=='auto'?S.lanes:(cardList.length>cap?'lanes':'cards');
+  const fl=ag.filter(flying).length,fa=ag.filter(a=>a.status==='fail').length,ok=ag.filter(a=>a.status==='ok').length;
+  const left=[sg('SO FAR','h')];
+  if(mode==='lanes')left.push(sg(` · ${ag.length} agents  `,'fa'),...(c>=84?KEY:[]));
+  else{if(tiered&&cur>1){const prev=ag.filter(a=>a.tier&&a.tier<cur);left.push(sg(` · tier ${cur-1} `,'fa'),sg(`✓ ${prev.filter(a=>a.status==='ok').length}`,'ok'),sg(` · tier ${cur} `,'fa'));}else left.push(sg(' · ','fa'));
+    left.push(sg(`◐ ${fl}`,'pg'));if(ok&&!(tiered&&cur>1))left.push(sg(' · ','fa'),sg(`✓ ${ok}`,'ok'));if(fa)left.push(sg(' · ','fa'),sg(`✗ ${fa}`,'er'));}
+  const right=[btn('cards',mode==='cards'?'on':'dm','mode','cards',{k:'mcards',pr:mode==='cards'}),sg(' · ','fa'),btn('lanes',mode==='lanes'?'on':'dm','mode','lanes',{k:'mlanes',pr:mode==='lanes'}),sg('   '),btn('+ agent ▾','v','add','',{k:'add'})];
+  out.push(lr(left,right,c));
+  if(S.form&&!S.form.from&&S.form.where==='phase')out.push(...formLines(S,c));
+  if(mode==='lanes')out.push(...lanesLines(S,ag,c,'open',r+':'+i));
+  else if(c<84){if(tiered&&cur>1&&false){} cardList.forEach(a=>out.push(...ccard(S,a,c)));}
+  else out.push(...cardGroup(S,cardList,c));
+  return {out,ag};}
+function filesBlock(c){const pw=Math.max(10,c-2-9-9-4);
+  return [hl('FILES','11 touched · 2 surprises · viewed 0/165'),...FILES.map(f=>[sg('  '),...pad([pathBtn(cutL(f[0],pw),'',{v:f[0]})],pw),sg('  '),sg(f[1].padEnd(9),f[1]==='surprise'?'gt':'fa'),sg('  '),sg(f[2],'fa')]),[sg('  + 7 more','fa')]];}
+function findBlock(c,head){const pw=Math.min(26,Math.max(12,Math.floor(c*0.3)));
+  return [hl('FINDINGS',head||'15 · 2 major · 7 need a call'),...FIND.map(f=>{const sv=f[1]==='major'?'er':'gt';
+    return fit([sg('  '),sg(f[0].padEnd(4),sv),...pad([pathBtn(cutL(f[2]+':'+f[3],pw),'',{v:f[2]+':'+f[3]})],pw),sg('  '),sg(f[4],'fg')],c);}),[sg('  + 11 more · m2–m8, m10, m11, t1, t2','fa')]];}
+function planBlock(c){const pw=Math.max(10,c-2-9-9-4);const P=[['src/retry/policy.ts','planned','+58 −12'],['src/papers/publish.ts','planned','+32 −13'],['src/stories/order.ts','planned','—'],['src/config/defaults.ts','surprise','+4 −0']];
+  return [hl('PLAN VS ACTUAL','11 planned · 7 touched · 1 surprise'),...P.map(f=>[sg('  '),...pad([pathBtn(cutL(f[0],pw),'',{v:f[0]})],pw),sg('  '),sg(f[1].padEnd(9),f[1]==='surprise'?'gt':'fa'),sg('  '),sg(f[2],'fa')])];}
+function runPage(S,r,i,c,avail){
+  const {out:sf,ag}=soFar(S,r,i,c);
+  const fl=ag.filter(flying).length;
+  const gtxt=i===2?`in progress — implement · ${tasksDone(S)}/${S.tasksTot} tasks · ◐ ${fl} flying`:i===3?`in progress — review · ${ag.filter(a=>a.status==='ok').length}/${ag.length} landed`:`in progress — Claude is drafting requirement.md`;
+  const blocks=[{key:'gate',nofold:1,lines:[gateRow('run',gtxt)]},{key:'sofar',nofold:1,lines:sf}];
+  if(i===2){blocks.push({key:'files',label:'FILES',gist:'11 touched · 2 surprises · viewed 0/165',imp:2,lines:filesBlock(c)});
+    blocks.push({key:'plan',label:'PLAN VS ACTUAL',gist:'11 planned · 7 touched · 1 surprise',imp:1,lines:planBlock(c)});}
+  if(i===3){blocks.push({key:'find',label:'FINDINGS',gist:'so far 6 · 1 major',imp:2,lines:findBlock(c,'so far 6 · 1 major')});
+    blocks.push({key:'files',label:'FILES',gist:'11 touched · 2 surprises',imp:1,lines:filesBlock(c)});}
+  return stack(S,blocks,avail,c);}
+function agentsGrid(S,ag,c){
+  const nar=c<84,mid=c<110;
+  const cols=nar?[['#',4],['agent/TASK',0],['time',5],['verdict',16],['you',10]].map(x=>x[0]==='verdict'?['findings',16]:x):mid?[['#',4],['agent/TASK',0],['time',5],['ctx peak',8],['verdict',22],['you',12]]:[['#',4],['agent/TASK',0],['time',5],['ctx peak',8],['out',6],['verdict',24],['you',18]];
+  const fixed=cols.reduce((n,x)=>n+x[1],0)+(cols.length-1)*2+2;const flex=Math.max(8,c-fixed);
+  const ws=cols.map(x=>x[1]||flex);
+  const row=cells=>{const l=[sg('  ')];cells.forEach((cl,j)=>{if(j)l.push(sg('  '));l.push(...pad(cl,ws[j]));});return l;};
+  const out=[hl('AGENTS',`${ag.length} · ${ag.filter(a=>a.status==='ok').length} landed · ${ag.filter(a=>a.status==='fail').length} failed`)];
+  out.push(L(row(cols.map(x=>[sg(x[0],'fa')])),'dim'));
+  for(const a of ag){const you=[];if(a.msgs.length)you.push(`${a.msgs.length} msg`);if(a.dispatched)you.push('dispatched');if(a.handedTo)you.push('handed off');
+    const vd=a.status==='fail'?[sg('✗ ','er'),sg(a.failWhy==='max'?'max tokens':'tests fail','er')]:a.verdict?[sg('✓ ','ok'),sg(nar?`${a.verdict.f}`:`${a.verdict.f} finding${a.verdict.f===1?'':'s'}`,'dm'),...(a.verdict.M?[sg(' · ','dm'),sg(`${a.verdict.M} major`,'er')]:[])]:[sg('✓ landed','ok')];
+    const m={'#':[sg('#'+a.id,'fg')],'agent/TASK':[btn(label(a),'lk','open',a.id,{k:'open'+a.id})],time:[sg(clockOf(S,a),'dm')],'ctx peak':[sg(fmtK(a.ctx),'dm')],out:[a.max?sg(fmtK(a.out),'er'):sg(fmtK(a.out),'dm')],verdict:vd,findings:vd,you:[sg(you.join(' · ')||'—',you.length?'youd':'fa')]};
+    out.push(row(cols.map(x=>m[x[0]])));}
+  return out;}
+function gatePage(S,r,i,c,avail){
+  const ag=phaseAgents(S,r,i);
+  const blocks=[];
+  if(S.cleared){blocks.push({key:'gate',nofold:1,lines:[gateRow('done',`cleared · ${S.cleared}`)]});
+    blocks.push({key:'sent',nofold:1,lines:[fit([sg('  Sent to Claude. The flightdeck reopens at the next gate for this REQ.','dm')],c)]});
+    return stack(S,blocks,avail,c);}
+  blocks.push({key:'gate',nofold:1,lines:[gateRow('gate','awaiting — review · round 1')]});
+  const you=ag.filter(a=>a.msgs.length||a.dispatched).length;
+  blocks.push({key:'agents',label:'AGENTS',gist:`${ag.filter(a=>a.status==='ok').length} landed · ${ag.filter(a=>a.status==='fail').length} failed · you stepped in ${you}×`,imp:3,lines:agentsGrid(S,ag,c)});
+  blocks.push({key:'find',label:'FINDINGS',gist:'15 · 2 major · 7 need a call',imp:2,lines:findBlock(c)});
+  blocks.push({key:'files',label:'FILES',gist:'11 touched · 2 surprises · viewed 0/165',imp:1,lines:filesBlock(c)});
+  const o=[btn('a: approve (recommended)','rec','opt','a',{k:'opta'}),btn('b: fix all','','opt','b',{k:'optb'}),btn('d: revise ‹what›','','opt','d',{k:'optd'})];
+  let ol=[];const one=[o[0],sg('  '),o[1],sg('  '),o[2]];
+  if(lw(one)+2<=c)ol.push([sg('  '),...one]);else o.forEach(x=>ol.push([sg('  '),x]));
+  if(S.revise){const pre=[sg('  revise › ','v')],tail=[sg(' '),btn('send','','rsend','',{br:1,k:'rsend'})];
+    ol.push([...pre,{t:'',c:'',w:Math.max(8,c-lw(pre)-lw(tail)),inp:{id:'r-in',value:S.reviseDraft,ph:'what to revise, e.g. drop the retry from TASK-004',lab:'revise what'}},...tail]);}
+  blocks.push({key:'opts',nofold:1,lines:ol});
+  return stack(S,blocks,avail,c);}
+const DONE_G=['approve · 1 round','approve · 2 rounds','2 rounds · viewed 0/165','6 findings · 0 need a call','merged'];
+function gist(S,r,i){const st=S.ph[r][i];
+  if(st==='done')return DONE_G[i];if(st==='todo')return 'opens after '+PH[i-1];if(st==='gate')return '15 findings · 7 need a call';
+  const ag=phaseAgents(S,r,i),fl=ag.filter(flying).length;
+  if(i===2)return `${tasksDone(S)}/${S.tasksTot} tasks · ◐ ${fl}`;if(i===3)return `${ag.filter(a=>a.status==='ok').length}/${ag.length} landed · ◐ ${fl}`;return `drafting · ◐ ${fl}`;}
+function page(S,r,i,c,avail){const st=S.ph[r][i];
+  if(st==='todo')return [gateRow('todo',`not reached — opens after ${PH[i-1]} clears`)];
+  if(st==='done')return stack(S,[{key:'gate',nofold:1,lines:[gateRow('done',`cleared · ${DONE_G[i]}`)]},{key:'sum',nofold:1,lines:[[sg('SUMMARY','h')],fit([sg(`  ${REQS[r].title} · ${PH[i]} closed with ${DONE_G[i]}`,'dm')],c)]}],avail,c);
+  if(st==='gate')return gatePage(S,r,i,c,avail);
+  return runPage(S,r,i,c,avail);}
+
+/* ---------------- agent detail ---------------- */
+function detail(S,a,w,avail,opt){
+  opt=opt||{};const head=[];
+  head.push(lr([gseg(a),sg(` #${a.id} `,'fg'),sg(title(a),'fg')],[sg(clockOf(S,a),'dm'),...(opt.close?[sg(' '),btn('×','dm','close','',{lab:'close detail',k:'dclose'})]:[])],w));
+  head.push(fit([sg(`${a.type} · ${a.model} · `,'dm'),...tokSegs(a)],w));
+  const acts=[];
+  if(flying(a))acts.push(btn('message','','msg',a.id,{br:1,k:'dmsg'+a.id}),sg(' '));
+  if(a.status!=='ok'||a.task)acts.push(btn('hand to another agent ▾','','hand',a.id,{br:1,k:'hand'+a.id}));
+  if(acts.length)head.push(fit(acts,w));
+  if(a.handedTo&&flying(a))head.push(fit([sg(`handed to #${a.handedTo} · still running — message it to stop`,'fa')],w));
+  if(S.msgFor===a.id)head.push(msgRow(S,a,w));
+  if(S.form&&S.form.from===a.id)head.push(...formLines(S,w));
+  const blocks=[{key:'d-head',nofold:1,lines:head}];
+  const T=a.task&&TASKS[a.task];
+  const ttext=a.instr&&!T?a.instr:T?T.text:`Review ${REQS[a.req].id} (${REQS[a.req].title}) against its spec and plan; write findings to its review folder.`;
+  const tl=wrap(ttext,w-2);
+  blocks.push({key:'d-task',label:'TASK',gist:cut(ttext,60),imp:2,lines:[hl('TASK'),...tl.map(x=>[sg('  '+x,'fg')])]});
+  if(T){const pw=Math.max(10,w-2-9-9-4);const all=[...T.plan,...Object.keys(a.files).filter(f=>!T.plan.includes(f))];
+    const rows=all.map(f=>{const st=a.files[f];const pl=T.plan.includes(f);
+      return [sg('  '),...pad([pathBtn(cutL(f,pw),st?'':'fa',{v:f})],pw),sg('  '),sg((pl?'planned':'surprise').padEnd(9),pl?'fa':'gt'),sg('  '),st?sg(`+${st.a} −${st.d}`,'dm'):sg('not yet','fa')];});
+    const p=T.plan.filter(f=>a.files[f]).length,su=all.length-T.plan.length;
+    blocks.push({key:'d-files',label:'FILES VS PLAN',gist:`${p}/${T.plan.length} planned · ${su} surprise`,imp:3,lines:[hl('FILES VS PLAN',`${p}/${T.plan.length} planned · ${su} surprise`),...rows]});}
+  else if(isRev(a)){blocks.push({key:'d-find',label:'FINDINGS',gist:a.verdict&&a.status==='ok'?`${a.verdict.f} · ${a.verdict.M} major`:'so far 2',imp:3,lines:findBlock(w,a.status==='ok'&&a.verdict?`${a.verdict.f} · ${a.verdict.M} major`:'so far 2').slice(0,3)});}
+  const lc=realCalls(a).slice(-5);
+  blocks.push({key:'d-calls',label:'LAST 5 TOOL CALLS',gist:lc.length?`${lc[lc.length-1].tool} ${lc[lc.length-1].arg}`:'none',imp:4,
+    lines:[hl('LAST 5 TOOL CALLS',`${a.steps} steps`),...lc.map(c=>[sg('  '),sg(fmtT(c.at-a.t0).padStart(5),'fa'),sg('  '),...callSegs(c,w-9)])]});
+  const ans=a.status==='fail'?(a.failWhy==='max'?`Stopped at max output tokens (${fmtK(a.out)}) while writing ${Object.keys(a.files).pop()||'its answer'}. Nothing was committed by this agent.`:(a.failMsg||'npm test exited 1. Stopped.')):a.status==='ok'?(T?`Done. ${T.plan.length} planned files changed${T.sur.length?`, plus ${T.sur[0]} outside the plan`:''}. npm test passes (48 tests); tsc clean.`:a.verdict?`${a.verdict.f} findings, ${a.verdict.M} major. M1: pinned stories never go public with their paper; publish.ts reads pins before it takes the paper lock.`:'Mapped the e-paper renderer, CDN thumbnails and the paper model; 3 open questions for the spec.'):null;
+  if(ans){const al=wrap('“'+ans+'”',w-2).slice(0,3);blocks.push({key:'d-ans',label:'ANSWER',gist:cut(ans,50),imp:1,lines:[hl('ANSWER','start'),...al.map(x=>[sg('  '+x,'dm')])]});}
+  const th=a.msgs.length?a.msgs.flatMap(m=>wrap(`you · ${fmtT(m.at)} · "${m.text}" · ${m.state}`,w-2).map(x=>[sg('  '+x,'dm')])):[[sg('  no messages yet','fa')]];
+  blocks.push({key:'d-thread',label:'THREAD',gist:a.msgs.length?`${a.msgs.length} from you · ${a.msgs[a.msgs.length-1].state}`:'none',imp:a.msgs.length?5:0,lines:[hl('THREAD'),...th]});
+  return stack(S,blocks,avail,w);}
+
+/* ---------------- header rows ---------------- */
+function bandRow(S,c){
+  const r=S.req,i=activePh(S,r),st=S.ph[r][i],ag=phaseAgents(S,r,i);
+  const fl=ag.filter(a=>a.status==='run').length,wt=ag.filter(a=>a.status==='wait').length,fa=ag.filter(a=>a.status==='fail').length;
+  const k=[sg(REQS[r].id,'v'),sg(` · ${PH[i]} · `,'dm')];
+  if(st==='gate'&&!S.cleared){const inf=RK.filter(x=>S.ph[x].includes('run')||S.ph[x].includes('gate')).length,gts=RK.filter(x=>S.ph[x].includes('gate')).length;
+    k.push(sg(`gate: fix all? · ${inf} in flight · ${gts} at gate`,'dm'));}
+  else if(st==='gate')k.push(sg(`cleared · ${S.cleared}`,'dm'));
+  else{if(i===2)k.push(sg(`${tasksDone(S)}/${S.tasksTot} tasks · `,'dm'));else if(i===3)k.push(sg(`${ag.filter(a=>a.status==='ok').length}/${ag.length} landed · `,'dm'));
+    k.push(sg(`◐ ${fl} flying`,'pg'));if(wt)k.push(sg(' · ','dm'),sg(`⏸ ${wt}`,'gt'));if(fa)k.push(sg(' · ','dm'),sg(`${fa} ✗`,'er'));
+    if(S.sc==='sprint')k.push(sg(` · ${totals(S).fly} flying in 3 REQs`,'dm'));}
+  k.push(sg(' · ','dm'),sg('◔ 30%','dm'));
+  const right=[sg('  '),btn('⤢','dm','expand','',{lab:'expand flightdeck',k:'expand'}),sg(' '),btn('[-]','','none','',{dis:1,lab:'already at one row'})];
+  return lr([sg('✈ ','v'),kbtn(k,'','expand','',{k:'bandtxt',lab:'expand flightdeck'})],right,c);}
+function l1(S,c){
+  const nar=c<84,mid=c<110;
+  const chips=RK.map(r=>{const i=activePh(S,r),st=S.ph[r][i],on=S.view==='phase'&&S.req===r;
+    const kids=nar?[sg(` ${r} `),mk(st),sg(' ')]:mid?[sg(` ${r} `),mk(st),sg(` ${PH[i]} `)]:[sg(` ${REQS[r].id} `),mk(st),sg(` ${PH[i]} `)];
+    return kbtn(kids,on?'chip on':'chip','chip',r,{k:'chip'+r,lab:`${REQS[r].id} · ${PH[i]}`,pr:on});});
+  const left=[sg('✈ ','v')];chips.forEach((ch,j)=>{if(j)left.push(sg(' '));left.push(ch);});
+  const t=totals(S),dot=()=>sg(' · ','fa');
+  const live=nar||mid?btn('live',S.view==='live'?'on':'dm','view','live',{k:'vlive'}):kbtn([sg('live'),sg(` ◐${t.fly}`,'pg')],S.view==='live'?'on':'dm','view','live',{k:'vlive',lab:`live · ${t.fly} flying`});
+  const right=[sg('◔ 30%','dm'),dot(),live,dot(),btn(nar?'hist':'history',S.view==='history'?'on':'dm','view','history',{k:'vhist',lab:'history'}),dot(),btn(nar?'set':'settings',S.view==='settings'?'on':'dm','view','settings',{k:'vset',lab:'settings'}),dot(),
+    S.h==='max'?btn('⤡','dm','restore','',{lab:'restore height',k:'mx'}):btn('⤢','dm','max','',{lab:'maximize',k:'mx'}),dot(),btn('×','dm','close','band',{lab:'collapse to one row',k:'cl'})];
+  return lr(left,right,c);}
+function tabs(S,c,two){
+  const per=Math.floor((c-8)/5),r=S.req;const l1r=[],l2r=[];
+  for(let i=0;i<5;i++){const st=S.ph[r][i],on=i===S.tab;if(i){l1r.push(sg('  '));l2r.push(sg('  '));}
+    l1r.push(...pad([kbtn([sg(`${i+1} ${PH[i]} `),mk(st)],on?'on':'dm','tab',i,{k:'tab'+i,pr:on})],per));
+    l2r.push(sg(cut(gist(S,r,i),per).padEnd(per),on?'dm':'fa'));}
+  return two?[l1r,L(l2r,'tabrule')]:[L(l1r,'tabrule')];}
+function phaseList(S,c){const r=S.req;
+  return [0,1,2,3,4].map(i=>[kbtn([sg(`${i+1} ${PH[i]}`.padEnd(12)),mk(S.ph[r][i]),sg('  '),sg(cut(gist(S,r,i),c-16),'fa')],i===S.tab?'sel':'','nrow',i,{k:'li'+i})]);}
+const backRow=(text,c)=>fit([btn('‹ back','','back','',{br:1,k:'back'}),sg('  '),sg(text,'dm')],c);
+function liveView(S,c,avail){
+  const t=totals(S),out=[];
+  out.push(lr([sg('LIVE','h'),sg(' · ','fa'),sg(`${t.fly} flying`,'pg'),sg(' · ','fa'),sg(`${t.ok} landed`,'ok'),sg(' · ','fa'),sg(`${t.fail} failed`,t.fail?'er':'fa'),sg(' · ','fa'),sg(`ctx peak ${fmtK(t.peak)}`,'dm')],[btn('+ agent ▾','v','add','',{k:'add'})],c));
+  if(S.form&&S.form.where==='live'&&!S.form.from)out.push(...formLines(S,c));
+  const sa=S.sel!=null&&byId(S,S.sel);
+  if(sa&&c<110)return [backRow(`#${sa.id} ${title(sa)} · ${REQS[sa.req].id}`,c),...detail(S,sa,c,avail-1)];
+  const LW=sa?Math.floor((c-3)*0.5):c,g=laneGeom(LW);
+  const groups=RK.map(r=>({r,ag:S.agents.filter(a=>a.req===r)})).filter(x=>x.ag.length);
+  const plans=groups.map(x=>({x,rows:laneRows(S,x.ag,'live'+x.r)}));
+  const vis=plans.flatMap(p=>p.rows.filter(r=>r.lane).map(r=>r.lane));const ax=axisFor(S,vis,g.M);
+  const left=[];
+  for(const p of plans){const ag=p.x.ag,i=activePh(S,p.x.r);
+    const fl=ag.filter(flying).length,fa=ag.filter(a=>a.status==='fail').length;
+    left.push(lr([sg(REQS[p.x.r].id,'v'),sg(` · ${PH[ag[0].phase]}`,'dm')],[sg(`◐ ${fl}`,'pg'),...(fa?[sg(' · ','fa'),sg(`✗ ${fa}`,'er')]:[])],LW));
+    for(const r of p.rows)left.push(r.lane?laneRow(S,r.lane,g,ax,'sel'):ruleRow(S,r,LW));}
+  left.push(axisRow(g,ax));
+  if(LW>=60)left.push([sg(' '.repeat(g.idW+g.labW+1)),...KEY]);
+  if(!sa)return [...out,...left];
+  const RW=c-LW-3;
+  return [...out,...hcat([{lines:left,w:LW},{lines:detail(S,sa,RW,Math.max(left.length,avail-out.length),{close:1}),w:RW}],[sg(' │ ','bx')])];}
+function historyView(c){return [[sg('HISTORY','h'),sg(' · 3 past REQs','fa')],...[['REQ-sf-032','story pinning schema','shipped 10-21','9 agents · ctx peak 52k'],['REQ-sf-031','paper slot reorder API','shipped 10-18','7 agents · ctx peak 47k'],['REQ-sf-030','section fronts cache','aborted 10-15','2 agents']].map(h=>fit([sg('  '+h[0]+'  ','fa'),sg(h[1],'fg'),sg(` · ${h[2]} · ${h[3]}`,'fa')],c))];}
+function settingsView(S,c){return [[sg('SETTINGS','h')],
+  fit([sg('  agent cards   ','dm'),...['auto','cards','lanes'].flatMap((v,i)=>[...(i?[sg(' ')]:[]),btn(v,S.lanes===v?'pr':'','mode',v,{br:1,pr:S.lanes===v,k:'set'+v})]),sg('  auto = lanes when cards do not fit','fa')],c),
+  fit([sg('  editor link   ','dm'),sg('vscode://file/{repo}/{path}:{line}','fg')],c)];}
+
+/* ---------------- top level ---------------- */
+function build(S){
+  const c=S.cols,H=fdH(S),o={head:[],body:[],H,bodyH:0};
+  if(S.h==='band'){o.head=[bandRow(S,c)];return o;}
+  o.head.push(l1(S,c));
+  const nar=c<84,wide=c>=110;
+  if(S.view==='live'){o.bodyH=H-1;o.body=liveView(S,c,H-1);return o;}
+  if(S.view==='history'||S.view==='settings'){o.bodyH=H-1;o.body=S.view==='history'?historyView(c):settingsView(S,c);return o;}
+  const a=S.open!=null?byId(S,S.open):null;
+  if(nar){
+    if(S.nPage==null){o.bodyH=H-1;o.body=phaseList(S,c);return o;}
+    o.head.push(a?backRow(`#${a.id} ${title(a)}`,c):fit([btn('‹ back','','back','',{br:1,k:'back'}),sg('  '),sg(`${S.nPage+1} ${PH[S.nPage]} `,'dm'),mk(S.ph[S.req][S.nPage])],c));
+    o.bodyH=H-2;o.body=a?detail(S,a,c,H-2):page(S,S.req,S.nPage,c,H-2);return o;}
+  o.head.push(...tabs(S,c,wide));
+  const avail=H-o.head.length;o.bodyH=avail;
+  if(a&&!wide)o.body=[backRow(`#${a.id} ${title(a)}`,c),...detail(S,a,c,avail-1)];
+  else if(a){const ag=phaseAgents(S,a.req,a.phase),LW=Math.floor((c-3)*0.5),RW=c-LW-3;
+    const left=[lr([sg('SO FAR','h'),sg(` · ${ag.length} agents`,'fa')],[btn('+ agent ▾','v','add','',{k:'add'})],LW),...lanesLines(S,ag,LW,'open',a.req+':'+a.phase)];
+    if(S.form&&!S.form.from&&S.form.where==='phase')left.splice(1,0,...formLines(S,LW));
+    o.body=hcat([{lines:left,w:LW},{lines:detail(S,a,RW,avail,{close:1}),w:RW}],[sg(' │ ','bx')]);}
+  else o.body=page(S,S.req,S.tab,c,avail);
+  return o;}
+
+/* ---------------- actions ---------------- */
+function send(S){const a=byId(S,S.msgFor),txt=S.msgDraft.trim();if(!a||!txt)return null;
+  a.msgs.push({at:(S.now-a.t0),text:txt,state:'queued'});S.msgFor=null;S.msgDraft='';
+  return `  ⎿  [flightdeck] message → #${a.id} ${label(a)} · queued`;}
+function dispatch(S){const F=S.form;if(!F)return null;const i=activePh(S,F.req);const id=Math.max(...S.agents.map(a=>a.id))+1;
+  const task=F.scope==='task'&&F.task&&TASKS[F.task]&&TASKS[F.task].req===F.req?F.task:null;
+  const a=agent(S,{id,req:F.req,phase:i,type:F.type,task,t0:S.now,dispatched:true,instr:F.instr.trim()||null,handFrom:F.from||null,seed:id*17});
+  if(!task)a.tier=null;
+  S.agents.push(a);if(F.from){const o=byId(S,F.from);if(o)o.handedTo=id;}
+  S.form=null;
+  return `<span class="c">●</span> Agent #${id} ${a.type} dispatched by you · ${REQS[F.req].id}${task?' · '+task:''}`;}
+function choose(S,k){const name={a:'approve',b:'fix all',d:'revise: '+(S.reviseDraft.trim()||'…')}[k];S.cleared=name;S.revise=false;
+  return `❯ ${name} · [flightdeck] review gate · viewed 12/165 files`;}
+
+return {PH,SC,SCN,TYPES,TASKS,REQS,scenario,tick,build,fdH,lw,segW,W,byId,activePh,send,dispatch,choose,newForm,label,title,fmtT,totals,flying,phaseAgents};
+})();
+
+/* ======================================================================
+   UI: draws CORE.build() rows into the frame and wires events.
+   ====================================================================== */
+if(typeof document==='undefined'){globalThis.__CORE=CORE;}
+else (function(){
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function gh(t){let o='';for(const ch of String(t)){const cp=ch.codePointAt(0);const e=esc(ch);o+=(cp>=0x2190&&!(cp>=0x2500&&cp<=0x257F))?`<i>${e}</i>`:e;}return o;}
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let S=CORE.scenario('impl3',{});let playing=!reduce,timer=null,lastKey='';
+const TX0=[['u','❯ /sprint REQ-sf-033 REQ-sf-034 REQ-sf-035'],['','<span class="c">●</span> REQ-sf-033 · review dispatched · 3 reviewers'],['','<span class="c">●</span> REQ-sf-034 · implement · tier 1 landed (3 tasks) · dispatching tier 2'],['','  ⎿  agents running in the background · the flightdeck tracks them below'],['','<span class="c">●</span> REQ-sf-035 · spec · codebase-explorer mapping the e-paper renderer']];
+let TX=TX0.slice();
+function drawTx(){$('#tx').innerHTML=TX.slice(-12).map(([c,h])=>`<div class="txl ${c}">${h}</div>`).join('');}
+function say(h,c){if(h){TX.push([c||'',h]);drawTx();}}
+
+function segHTML(s){
+  const w=CORE.segW(s);
+  if(s.inp)return `<input class="ti" type="text" data-k="${s.inp.id}" id="${s.inp.id}" style="width:${w}ch" value="${esc(s.inp.value)}" placeholder="${esc(s.inp.ph||'')}" aria-label="${esc(s.inp.lab||'')}" autocomplete="off">`;
+  if(s.sel)return `<select class="ts" data-k="${s.sel.id}" id="${s.sel.id}" style="width:${w}ch" aria-label="${esc(s.sel.lab||'')}">${s.sel.opts.map(o=>`<option${o===s.sel.value?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  let inner=s.kids?s.kids.map(segHTML).join(''):gh(s.t);
+  if(s.br)inner=`<span class="k">[</span>${inner}<span class="k">]</span>`;
+  if(s.a){const k=s.k||(s.a+':'+s.v);
+    return `<button class="${s.c}" data-a="${s.a}" data-v="${esc(s.v)}" data-k="${esc(k)}"${s.dis?' disabled':''}${s.lab?` aria-label="${esc(s.lab)}" title="${esc(s.lab)}"`:''}${s.pr!=null?` aria-pressed="${!!s.pr}"`:''}${s.nt?' tabindex="-1"':''}>${inner}</button>`;}
+  return `<span class="${s.c}">${inner}</span>`;}
+function lineHTML(l,cols){return `<div class="l${l.cls?' '+l.cls:''}" style="width:${cols}ch">${l.map(segHTML).join('')}</div>`;}
+
+const fd=$('#fd'),screen=$('#screen');
+function viewKey(){return [S.sc,S.view,S.req,S.tab,S.open,S.sel,S.nPage,S.h].join('|');}
+function render(){
+  const ae=document.activeElement,k=ae&&fd.contains(ae)?ae.dataset.k:null;
+  const selS=ae&&ae.tagName==='INPUT'?[ae.selectionStart,ae.selectionEnd]:null;
+  const o=CORE.build(S),c=S.cols;
+  const H=o.H,lh=20;
+  fd.style.height=(H*lh+1)+'px';
+  const vk=viewKey();
+  if(!fd.querySelector('.fhead')){fd.innerHTML='<div class="fhead"></div><div class="fbody"></div><div class="l nmore"><span class="fa"></span></div>';
+    fd.querySelector('.fbody').addEventListener('scroll',nmore,{passive:true});}
+  const over=o.body.length>o.bodyH,bh=o.bodyH>0?(over?o.bodyH-1:o.bodyH):0;
+  patch(fd.querySelector('.fhead'),o.head.map(l=>lineHTML(l,c)));
+  const nb=fd.querySelector('.fbody');nb.style.height=(bh*lh)+'px';nb.style.display=bh?'':'none';
+  patch(nb,o.body.map(l=>lineHTML(l,c)));
+  const nm=fd.querySelector('.nmore');nm.style.width=c+'ch';nm.style.display=over&&bh?'':'none';
+  if(vk!==lastKey)nb.scrollTop=0;
+  lastKey=vk;nmore();
+  if(k){const el=fd.querySelector(`[data-k="${CSS.escape(k)}"]`);if(el){el.focus({preventScroll:true});if(selS&&el.setSelectionRange)try{el.setSelectionRange(selS[0],selS[1]);}catch(e){}}}
+  chrome();}
+function patch(box,htmls){const kids=box.children;
+  for(let i=0;i<htmls.length;i++){const k=kids[i];if(k&&k.__h===htmls[i])continue;const t=document.createElement('template');t.innerHTML=htmls[i];const n=t.content.firstChild;n.__h=htmls[i];
+    if(k){if(k.contains(document.activeElement)&&k.querySelector('input,select')&&k.innerHTML.length&&sameInputs(k,n)){syncLine(k,n);continue;}box.replaceChild(n,k);}else box.appendChild(n);}
+  while(kids.length>htmls.length)box.removeChild(box.lastChild);}
+function sameInputs(a,b){return a.querySelectorAll('input,select').length===b.querySelectorAll('input,select').length;}
+function syncLine(k,n){k.__h=n.__h;}
+function nmore(){const m=fd.querySelector('.nmore span'),b=fd.querySelector('.fbody');if(!m||!b)return;
+  const n=Math.ceil((b.scrollHeight-b.scrollTop-b.clientHeight-2)/20);m.textContent=n>0?`… ${n} more ↓`:'';}
+function chrome(){
+  const c=S.cols;$('#cols').value=c;$('#colsv').textContent=c;
+  document.querySelectorAll('[data-cols]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.cols===c));
+  document.querySelectorAll('[data-h]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.h===S.h));
+  document.querySelectorAll('[data-sc]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sc===S.sc));
+  $('#play').textContent=playing?'pause':'play';$('#play').setAttribute('aria-pressed',playing);
+  const band=c<84?'<84 · one thing at a time':c<110?'84–109 · two cards':'≥110 · three cards, side by side';
+  $('#readout').textContent=`${c} cols · ${band} · band ${CORE.fdH(S)} of ${S.rows} rows · t+${CORE.fmtT(S.now)}`;
+  $('#tbar').textContent=`claude · vantagewebapps · ${c}×${S.rows}`;
+  screen.style.width=`calc(${c}ch)`;screen.style.height=(S.rows*20)+'px';}
+
+/* events inside the band */
+fd.addEventListener('click',e=>{
+  const t=e.target.closest('[data-a]');if(!t||t.disabled)return;
+  const a=t.dataset.a,v=t.dataset.v;let focusK=null;
+  switch(a){
+    case 'expand':S.h='open';break;
+    case 'max':S.h='max';break;case 'restore':S.h='open';break;
+    case 'close':if(v==='band')S.h='band';else{S.open=null;S.sel=null;}break;
+    case 'chip':S.view='phase';S.req=v;S.tab=CORE.activePh(S,v);S.nPage=null;S.open=null;S.form=null;S.msgFor=null;break;
+    case 'view':S.view=S.view===v?'phase':v;S.sel=null;S.form=null;break;
+    case 'tab':S.tab=+v;S.open=null;S.unfold=null;break;
+    case 'nrow':S.nPage=+v;S.tab=+v;focusK='back';break;
+    case 'back':if(S.view==='live'&&S.sel!=null)S.sel=null;else if(S.open!=null)S.open=null;else{const p=S.nPage;S.nPage=null;focusK='li'+p;}break;
+    case 'open':S.open=S.open===+v?null:+v;S.unfold=null;break;
+    case 'sel':S.sel=S.sel===+v?null:+v;S.unfold=null;break;
+    case 'msg':S.msgFor=S.msgFor===+v?null:+v;S.msgDraft='';focusK='m-in';break;
+    case 'msgx':S.msgFor=null;S.msgDraft='';break;
+    case 'send':say(CORE.send(S));break;
+    case 'add':S.form=S.form&&!S.form.from?null:CORE.newForm(S,S.view==='live'?'live':'phase',S.view==='live'&&S.sel?CORE.byId(S,S.sel).req:S.req);focusK='f-type';break;
+    case 'hand':{const ag=CORE.byId(S,v);const f=CORE.newForm(S,'phase',ag.req);f.from=ag.id;f.type=ag.type;
+      if(ag.task){f.scope='task';f.task=ag.task;f.instr=`take over ${ag.task}: ${CORE.TASKS[ag.task].text.slice(0,48)}…`;}else f.instr='redo this review; '+(ag.type.split('-')[0])+' lens only';
+      S.form=S.form&&S.form.from===ag.id?null:f;focusK='f-instr';break;}
+    case 'scope':S.form.scope=v;break;
+    case 'dispatch':say(CORE.dispatch(S));break;
+    case 'fcancel':S.form=null;break;
+    case 'unfold':S.unfold=v;break;
+    case 'mode':S.lanes=S.view==='settings'?v:(S.lanes===v?'auto':v);break;
+    case 'tier':S.tierOpen[v]=!S.tierOpen[v];break;
+    case 'path':say(`  ⎿  [flightdeck] opened vscode://file/vantagewebapps/${esc(v)}`,'');return;
+    case 'opt':if(v==='d'){S.revise=!S.revise;focusK='r-in';}else{say(esc(CORE.choose(S,v)),'u');}break;
+    case 'rsend':if(S.reviseDraft.trim())say(esc(CORE.choose(S,'d')),'u');break;
+    default:return;}
+  render();
+  if(focusK){const el=fd.querySelector(`[data-k="${focusK}"]`);el&&el.focus({preventScroll:true});}
+});
+fd.addEventListener('input',e=>{const t=e.target;
+  if(t.id==='m-in')S.msgDraft=t.value;else if(t.id==='f-instr'&&S.form)S.form.instr=t.value;else if(t.id==='r-in')S.reviseDraft=t.value;});
+fd.addEventListener('change',e=>{const t=e.target;if(!S.form)return;
+  if(t.id==='f-type')S.form.type=t.value;else if(t.id==='f-task')S.form.task=t.value;
+  else if(t.id==='f-req'){S.form.req=t.value.slice(-3);S.form.task=Object.keys(CORE.TASKS).find(k=>CORE.TASKS[k].req===S.form.req)||null;}
+  render();});
+fd.addEventListener('keydown',e=>{
+  const t=e.target,inInput=t.matches('input,select');
+  if(e.key==='Escape'){if(S.msgFor!=null)S.msgFor=null;else if(S.form)S.form=null;else if(S.revise)S.revise=false;else if(S.open!=null)S.open=null;else if(S.sel!=null)S.sel=null;else return;e.preventDefault();render();return;}
+  if(inInput){if(e.key==='Enter'){e.preventDefault();
+      if(t.id==='m-in')say(CORE.send(S));else if(t.id==='f-instr')say(CORE.dispatch(S));else if(t.id==='r-in'&&S.reviseDraft.trim())say(esc(CORE.choose(S,'d')),'u');render();}
+    return;}
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  const atGate=S.h!=='band'&&S.view==='phase'&&S.open==null&&S.ph[S.req][S.tab]==='gate'&&!S.cleared&&(S.cols>=84||S.nPage===S.tab);
+  if(atGate&&/^[abd]$/.test(e.key)){e.preventDefault();if(e.key==='d'){S.revise=true;render();const el=fd.querySelector('#r-in');el&&el.focus();}else{say(esc(CORE.choose(S,e.key)),'u');render();}}
+});
+
+/* demo controls */
+function setCols(n){S.cols=Math.max(60,Math.min(160,Math.round(n)));if(S.cols>=84)S.nPage=null;render();}
+$('#cols').addEventListener('input',e=>setCols(+e.target.value));
+document.querySelectorAll('[data-cols]').forEach(b=>b.addEventListener('click',()=>setCols(+b.dataset.cols)));
+document.querySelectorAll('[data-h]').forEach(b=>b.addEventListener('click',()=>{S.h=b.dataset.h;render();}));
+const scg=$('#scgrp');CORE.SC.forEach(sc=>{const b=document.createElement('button');b.className='pb';b.dataset.sc=sc;b.textContent=CORE.SCN[sc];
+  b.addEventListener('click',()=>{S=CORE.scenario(sc,{h:S.h,cols:S.cols,rows:S.rows});if(S.cols<84&&S.view==='phase'){S.nPage=S.tab;}TX=TX0.slice();drawTx();render();});scg.appendChild(b);});
+function setPlay(p){playing=p;clearInterval(timer);if(p)timer=setInterval(()=>{CORE.tick(S);render();},1000);chrome();}
+$('#play').addEventListener('click',()=>setPlay(!playing));
+$('#pin').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value.trim()){say('❯ '+esc(e.target.value.trim()),'u');e.target.value='';}});
+function setRows(){S.rows=Math.max(30,Math.min(44,Math.floor((innerHeight-150)/20)));render();}
+addEventListener('resize',setRows);
+window.__fd={get S(){return S;},set S(v){S=v;},render,setPlay,setCols,CORE};
+drawTx();setRows();
+const avail=$('.term-scroll').clientWidth;const chPx=8.43;setCols(Math.max(60,Math.min(120,Math.floor((avail-40)/chPx))));
+setPlay(playing);
+})();
+</script>
+</body>
+</html>

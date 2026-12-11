@@ -98,3 +98,14 @@ claude
 ## Optional: statusline, gate notifications, vault budgets
 
 Three Claude-only extras. Two make the pipeline visible without reading scrollback: a **statusline** showing the active REQ, phase, and whether a gate is waiting, and a **desktop notification** when the pipeline pauses at a gate. The third, **vault budgets**, is the one worth wiring on day one: it turns the vault's size budgets into refusals (an over-budget `now.md` write is bounced back with the fix; a `Read` of generated code the review packet excludes is denied; a reviewer section over 12KB blocks the reviewer's stop until trimmed) and prints a budget strip at session start. Setup is three `settings.json` snippets — see [`adapters/claude/extras/README.md`](../../adapters/claude/extras/README.md). The pipeline works the same without them.
+
+## Optional: the flightdeck (gates above the prompt)
+
+A Claude Code mod that draws the pipeline in the band above the prompt: the REQ in flight, its phase, and at every gate the story of what happened, the evidence and the options to answer from — so you read before you decide. Install it once per machine from the toolkit's local marketplace:
+
+```
+/plugin marketplace add <toolkit>/adapters/claude/extras/mods
+/plugin install adlc-flightdeck@adlc-mods
+```
+
+Restart Claude Code, and wire the hooks in each repo you use it in (`node scripts/adlc.mjs settings --repo <path-to-repo>` — it also wires the statusline, notifications and budgets above). How to use it, update it and the optional `mermaid-ascii` for diagrams: [the mod's README](../../adapters/claude/extras/mods/adlc-flightdeck/README.md#install). The pipeline works the same without it; gates stay text cards in the transcript.

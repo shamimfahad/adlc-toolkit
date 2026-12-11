@@ -1,0 +1,6 @@
+### v1-bare-ink
+  ❯ modules../register.tsx: v1-bare-ink: cannot import "ink" (from hooks/register.tsx): a hooks module imports its own files by relative path and "claude-code", nothing else
+### v2-relative-ink
+  ❯ modules../register.tsx: v2-relative-ink: cannot import "node:stream" (from node_modules/ink/build/render.js): a hooks module imports its own files by relative path and "claude-code", nothing else
+### v3-a2ui-ink
+  ❯ modules../register.tsx: v3-a2ui-ink: cannot import "@evanyu/a2ui-ink" (from hooks/register.tsx): a hooks module imports its own files by relative path and "claude-code", nothing else

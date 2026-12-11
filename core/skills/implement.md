@@ -84,7 +84,8 @@ After all tiers complete:
 
 - Verify `commits-draft.md` has an entry for every task.
 - Run every command in `config.yml → verify:` once more end-to-end (`format`, `lint`, `typecheck`, `test`, and each `sensors[]` entry; fall back to what `conventions.md` names when the block is absent and say so). All must pass; quote each command's last line in the gate card's CHECKS line — the same `verify:` line the implementers reported per task, now for the whole REQ. A `scope: changed` command does not prove the project type-checks; only a `scope: project` one does.
-- Check for forbidden artifacts: `console.log`, `dbg!`, `TODO:` without a tracking link, `.skip()` on tests, commented-out code blocks larger than 2 lines.
+- **Write the output to `.adlc/<REQ_PATH>/verify-output.md`** — each command's raw stdout+stderr under one `## <name>` heading, the same shape `/review` step 0 writes (that step overwrites the file with its own run). It is the pointer every pass on the card and in the story names (`✓ tests 41/41 — verify-output.md:14`, GATE-PROTOCOL invariant 8); a pass with no line to point at is not claimed.
+- Check for forbidden artifacts: `console.log`, `dbg!`, `TODO:` without a tracking link, `.skip()` on tests, commented-out code blocks larger than 2 lines. Append the grep you ran and its hits (or `none`) to `verify-output.md` under `## forbidden artifacts`.
   - Forbidden findings are flagged but do not block the gate — they go into the gate prompt for the user to triage.
 - Verify no `--no-verify` flags were attempted. If task-implementer reports it tried to use one, escalate (this is a protocol violation).
 
@@ -121,6 +122,12 @@ Run these commits in order from the worktree.
 }
 ```
 
+### 7a. Write the story
+
+Run `/debrief` steps 1–4 for this REQ with `--gate implement` (`$TOOLKIT_PATH/core/skills/debrief.md`): what was built against the plan, told to your lead — the deviations as a `planned → built · decided at` table, the order the work went in, and the `verify:` results pointed at `verify-output.md`. No file list: the cockpit's FILES grid on this page is it. It reads only what `$TOOLKIT_PATH/core/DEBRIEF-GATES.md` → `## implement` allows. No ask is put (it comes once, at ship): the trail's defaults, nothing recorded. Do not run debrief's step 5 — the card carries the story's first sentence, and the cockpit draws the rest above the options.
+
+Skipped when this run is driven by `/autopilot` or a `pipeline-runner` under `/sprint`: there the orchestrator writes the story only if the gate pauses for a person (`debrief.md` → *Under /autopilot and /sprint*).
+
 ### 8. Write the gate marker
 
 `.awaiting-approval` per GATE-PROTOCOL → *The marker*, with:
@@ -139,17 +146,20 @@ Recommended: <label>
 Files:
   - Working diff at: <workPath>
   - .adlc/<REQ_PATH>/commits-draft.md
+  - .adlc/<REQ_PATH>/verify-output.md
+  - .adlc/<REQ_PATH>/debrief.md   (the story, step 7a)
 ```
 
 ### 9. Emit the gate card
 
 Emit the gate per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. Map this phase's content:
 
-- **Header** — `Gate 3 of 5 · Implement · REQ-NNN-<slug>`.
+- **Header** — `GATE 3/5 · Implement · REQ-NNN-<slug>`.
 - **Verdict** — e.g. "all tasks done, tests pass — `<k>` items to clean before committing", or "clean — recommend approve".
+- **IN ONE BREATH** — the story's first sentence (step 7a), one line, right after the verdict (GATE-PROTOCOL → *The story is part of every card*).
 - **READY** — `<N>` tasks in `<T>` stages; tests `<X>` passed / `<Y>` added; `<count>` commits drafted (`commits-draft.md`); `<count>` possible lessons noted (you decide what to keep at `/wrapup`). Include a one-line `git diff --stat` roll-up (full stat lives in the diff, not the card).
 - **NEEDS YOU** — flagged artifacts to clean before committing (debug prints, TODO without link, `.skip()`/commented tests) and any surfaced deviation and whether it's handled or unresolved. Omit if nothing flagged.
-- **CHECKS** — one compact line: no debug prints · no untracked TODO · no skipped/commented tests · all tests pass. Every count names its evidence (GATE-PROTOCOL invariant 8): `✓ tests 41/41 — verify-output.md:14`, `✓ no debug — grep in review-log.md:3`.
+- **CHECKS** — one compact line: no debug prints · no untracked TODO · no skipped/commented tests · all tests pass. Every count names its evidence (GATE-PROTOCOL invariant 8) — the file step 5 wrote: `✓ tests 41/41 — verify-output.md:14`, `✓ no debug — verify-output.md:31`.
 - **MY READ** — recommendation + one-line why (don't recommend approve while a deviation is unresolved or tests fail).
 - **Decision** — the last line, `Decision →`, with the same options as the marker: **approve** (gate cleared — run the commits from `commits-draft.md`, then `/review`), **revise** (what to change first), **abort** (discard implementation; worktree cleanup required). Mark the one `MY READ` names `(recommended)`. Then end your turn: the user's reply is the answer (GATE-PROTOCOL invariant 5).
 
@@ -158,12 +168,14 @@ Example shape:
 ```
 GATE 3/5 · Implement · REQ-NNN-<slug>
    all tasks done, tests pass — 1 item to clean first
+IN ONE BREATH  Payment calls now retry on a blip, with two changes to the plan.
 
 READY       6 tasks in 3 stages · tests 41 passed / 5 added · 6 commits drafted
             diff: 9 files, +240 / -37
 NEEDS YOU   ⚠ debug  console.log left in src/checkout/retry.ts:88
 
-CHECKS      ⚠ debug prints · ✓ no untracked TODO · ✓ no skipped tests · ✓ tests pass
+CHECKS      ⚠ debug prints — verify-output.md:31 · ✓ no untracked TODO
+            ✓ no skipped tests · ✓ tests 41/41 — verify-output.md:14
 
 MY READ     revise — drop the stray log, then approve
 
@@ -188,7 +200,7 @@ If `revise: ...`:
 
 1. Apply revisions — either dispatch task-implementer for specific fixes, or edit directly for trivial changes.
 2. Re-run final verification (step 5).
-3. Rewrite the marker, re-emit the gate card, and end the turn.
+3. Rewrite the story (step 7a — no ask is put: the marker is on disk), then rewrite the marker, re-emit the gate card, and end the turn.
 
 If `abort`:
 
@@ -225,6 +237,8 @@ If `abort`:
 
 - Code changes in the worktree (uncommitted)
 - `.adlc/<REQ_PATH>/commits-draft.md` (drafts for the user to run)
+- `.adlc/<REQ_PATH>/verify-output.md` (the `verify:` run of step 5; `/review` step 0 overwrites it)
+- `.adlc/<REQ_PATH>/debrief.md` (the story, rewritten for this gate)
 - `.adlc/<REQ_PATH>/lesson-candidates.md` (created or appended to by task-implementer; persists for /review and /wrapup)
 - Updates to `pipeline-state.json` (taskStatus, currentPhase, gateState)
 - Updates to `hot.md` on gate clearance or abort

@@ -17,6 +17,45 @@ Grep-friendly format: `## [YYYY-MM-DD] kind | description` with optional metadat
 
 <!-- Newest entries below this line, newest first. Each entry is a level-2 heading. -->
 
+## [2026-12-10] architect-gate-cleared | REQ-004-a2ui-renderer
+## [2026-12-10] adr-accepted | ADR-005 the mod draws through its own A2UI mapper, proven by golden trees
+
+## [2026-12-10] work-path-set | REQ-004-a2ui-renderer | branch at /Users/shamimfahad/code/adlc-toolkit (feat/debrief-in-the-gate, uncommitted tree by owner choice; owner commits)
+
+## [2026-12-10] spec-gate-cleared | REQ-004-a2ui-renderer
+
+## [2026-11-25] req-ready-to-merge | REQ-003-a2ui-contract | catalog locked; adlc.mjs ui validate · aside · stats
+## [2026-11-25] lesson | L-REQ-003-1..7 — guardrail CLI flags, value allow-lists, path classes, worktree registries, tracked fixtures, parity tests, prototype-safe maps
+## [2026-11-25] gotcha | G12–G15 — adapters sensor on a dirty tree; core docs don't change adapters; usage streams; macOS /var vs /private/var
+
+## [2026-11-25] verify-gate-cleared | REQ-003-a2ui-contract | findings: C0/M2/m10 (all actioned fixed; t2, t9 accepted; m8 → wrapup)
+
+## [2026-11-25] implement-gate-cleared | REQ-003-a2ui-contract
+
+## [2026-11-25] architect-gate-cleared | REQ-003-a2ui-contract
+## [2026-11-25] adr-accepted | ADR-004 hand-written A2UI checker; ajv only as a conformance probe
+
+## [2026-11-25] work-path-set | REQ-003-a2ui-contract | branch at /Users/shamimfahad/code/adlc-toolkit (feat/debrief-in-the-gate, uncommitted tree by owner choice; owner commits)
+
+## [2026-11-25] spec-gate-cleared | REQ-003-a2ui-contract
+
+## [2026-11-09] config-templates | updated: architecture-template.md, record-template.md
+
+## [2026-11-09] config-migrate | config.yml, .gitattributes, .gitignore, local.yml already current; index.md regenerated (1477 → 1893 B); rules generated from the two template example sections
+
 ## [2026-11-06] init-import | docs/adr-tiered-vault-loading.md → architecture/adr-001-tiered-vault-loading.md
 ## [2026-11-06] init-import | README.md → context/project-overview.md
 ## [2026-11-06] init | Vault initialized
+
+## [2026-12-10] implement-gate-cleared | REQ-004-a2ui-renderer
+Approve, fix warnings: 10 tasks + resume fix; mod 443/443; 67 goldens identical; hooks 122/122; test-fixture type warnings fixed. Commits drafted for wrap-up.
+
+## [2026-12-11] verify-gate-cleared | REQ-004-a2ui-renderer
+Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 466/466; hooks 125/125; 67 goldens identical. M1, m8, m11, m12 open (owner calls); m14 at wrap-up.
+
+## [2026-12-11] req-ready-to-merge | REQ-004-a2ui-renderer | flightdeck 0.12.0 draws band and gate pages through the A2UI catalog, with Claude's note
+## [2026-12-11] lesson | L-REQ-004-1 … L-REQ-004-9 — replace with a function; catalog-check every builder; prove tests by mutation; narrow ctx for model surfaces; cap model lists; pure timer queue; defineProperty for untrusted keys; guard command buttons; write checker never looser
+## [2026-12-11] gotcha | G16–G22 — mod test kit (no fs/env, stub traps, press/drawn quirks), goldens are 0.11.0's, no typecheck in plugin test, no slash command via prompt.submit, build --help rebuilds
+## [2026-12-11] component | flightdeck-renderer — filled; adlc-ui updated
+
+## [2026-12-11] ship-gate-cleared | REQ-004-a2ui-renderer

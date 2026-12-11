@@ -1,0 +1,2 @@
+{ "name": "p14-v3-a2ui-ink", "private": true, "type": "module",
+  "dependencies": { "ink": "6.3.1", "react": "19.2.7", "@evanyu/a2ui-ink": "0.1.0", "zod": "3.25.76" } }

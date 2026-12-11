@@ -7,3 +7,5 @@ One row per ADR. **accepted** is in effect; **superseded** points at its success
 | ID | Title | Status | Decided | Supersedes | Superseded by |
 |---|---|---|---|---|---|
 | ADR-001 | [[architecture/adr-001-tiered-vault-loading|Tiered vault loading for reflector and architect]] | accepted | (not recorded — created 2026-07-22; implemented in 1.9.0) | — | — |
+| ADR-004 | [[architecture/adr-004-zero-dep-a2ui-checker|A hand-written A2UI checker; ajv only as a conformance probe]] | accepted | 2026-11-25 (accepted at REQ-003's architect gate) | — | — |
+| ADR-005 | [[architecture/adr-005-mod-a2ui-mapper|The flightdeck mod draws through its own A2UI mapper, built per render, proven by golden trees]] | accepted | 2026-12-10 (accepted at REQ-004's architect gate) | — | — |
