@@ -11,14 +11,14 @@ const ALIASES: Record<'req' | 'bug', string[][]> = {
     ['architect', 'work-path-set', 'adr-accepted', 'adr-proposed', 'task-plan-cleared'],
     ['implement', 'task'],
     ['review', 'verify'],
-    ['ship', 'wrapup', 'wrap-up', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha', 'knowledge-retracted'],
+    ['ship', 'wrapup', 'wrap-up', 'req-shipped', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha', 'knowledge-retracted'],
   ],
   bug: [
     ['report', 'bug-created', 'bug-reported'],
     ['plan', 'investigate', 'investigation'],
     ['fix', 'task'],
     ['verify', 'review'],
-    ['ship', 'wrapup', 'wrap-up', 'bug-merged', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha'],
+    ['ship', 'wrapup', 'wrap-up', 'bug-shipped', 'req-shipped', 'bug-merged', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha'],
   ],
 }
 
@@ -326,9 +326,8 @@ const STANDARD: Record<string, string[]> = {
     'abort — halt this bug',
   ],
   ship: [
-    'approve — gate cleared; run the merge checklist',
+    'approve — the run ends here; run the merge checklist: commit, open the PR',
     'revise <what> — adjust the PR draft or the vault updates',
-    'merged — after you merge: finalize state and log it to hot.md',
     'abort — halt without merging',
   ],
 }
@@ -342,28 +341,48 @@ export function standardOptions(phase: string, myRead: string): GateOption[] {
   return recommend(lines.map(optionOf).filter((o): o is GateOption => o !== null), myRead)
 }
 
-/** The cockpit's trailer on a reply it sent: the viewed count at implement and review, `pane` elsewhere. */
-export const REPLY_TRAILER = /\s*\[flightdeck\](?: viewed (\d{1,3})\/(\d{1,3}) files?| pane)\s*$/
-export const trailerFor = (phase: number, v: { n: number; m: number } | null) =>
-  (phase === 3 || phase === 4) && v && v.m > 0 ? `\n\n[flightdeck] viewed ${v.n}/${v.m} files` : '\n\n[flightdeck] pane'
-
-/** The text the pane submits for an option: the label (an argument the
- *  user typed substituted for its <…>), then the viewed trailer at
- *  implement and review when files changed. */
-export function replyFor(o: GateOption, arg: string | null, phase: number, v: { n: number; m: number } | null): string {
-  const a = (arg ?? '').trim()
-  const text = o.needsArg ? (a ? o.label.replace(/<[^>]*>/, a) : optionHead(o.label)) : o.label
-  return `${text.replace(/\s+/g, ' ').trim()}${trailerFor(phase, v)}`
+/** What a reply answers: the item, its open gate (the marker's `Phase:`, so review's is `verify`) and the round. */
+export type GateAddress = { id: string; gate: string; round: number }
+/** The round an open gate is on, as its GATE line says it: the rounds already answered, plus one. An ask, or a round the trail hook opened that has no answer yet, is not one. */
+export const openRound = (rounds: readonly { decision?: string }[]): number =>
+  Math.min(999, rounds.filter(r => !!r.decision && isGateRound({ decision: r.decision })).length + 1)
+/** The address of a REQ's open gate: the marker's name for it, else pipeline-state's while that gate is not cleared, else the phase's own. */
+export function addressFor(r: FlightReq, ask: GateAsk | undefined, st: PipelineState | null | undefined, rounds: readonly { decision?: string }[]): GateAddress {
+  const named = [ask?.phase, st?.gateState === 'cleared' ? undefined : st?.currentPhaseGate, r.phaseName]
+    .map(s => (s ?? '').trim().toLowerCase()).find(s => /^[a-z][a-z-]*$/.test(s))
+  return { id: r.id, gate: named ?? 'gate', round: openRound(rounds) }
 }
 
-/** The words a gate understands when the marker lists no options (a 1.11 toolkit, a gate never captured here). */
+/**
+ * The cockpit's trailer on a reply it sent: the address, then the viewed count at implement and review, `pane`
+ * elsewhere. Groups: id, gate, round, n, m. An older mod's trailer has no address and still reads. The trail hook
+ * keeps its own copy (`TRAILER` in core/extras/claude/hooks/adlc-trail.mjs).
+ */
+export const REPLY_TRAILER = /\s*\[flightdeck\](?: (\S+) · ([a-z][a-z-]*) gate · round (\d{1,3}) ·)? (?:viewed (\d{1,3})\/(\d{1,3}) files?|pane)\s*$/
+export const trailerFor = (phase: number, v: { n: number; m: number } | null, at: GateAddress) =>
+  `\n\n[flightdeck] ${at.id} · ${at.gate} gate · round ${at.round} · ${(phase === 3 || phase === 4) && v && v.m > 0 && v.m < 1000 ? `viewed ${v.n}/${v.m} files` : 'pane'}`
+/** The address a reply carries, or null: typed, or sent by an older mod. */
+export function addressIn(text: string): GateAddress | null {
+  const t = REPLY_TRAILER.exec(text)
+  return t?.[1] ? { id: t[1], gate: t[2] ?? '', round: Number(t[3]) } : null
+}
+
+/** The text the pane submits for an option: the label (an argument the
+ *  user typed substituted for its <…>), then the addressed trailer. */
+export function replyFor(o: GateOption, arg: string | null, phase: number, v: { n: number; m: number } | null, at: GateAddress): string {
+  const a = (arg ?? '').trim()
+  const text = o.needsArg ? (a ? o.label.replace(/<[^>]*>/, a) : optionHead(o.label)) : o.label
+  return `${text.replace(/\s+/g, ' ').trim()}${trailerFor(phase, v, at)}`
+}
+
+/** The words a gate understands when the marker lists no options (a 1.11 toolkit, a gate never captured here; `merged` is an older toolkit's). */
 const VERBS = ['approve', 'fix all', 'fix', 'revise', 'abort', 'merged', 'reframe', 'escalate', 'skip']
 
 /** A user turn → { decision, note, viewed } — the first word or two that
  *  name an option, the rest as the note, the trailer lifted out. */
 export function replyOf(text: string, options: GateOption[]): { decision: string; note: string; viewed: string | null } {
   const t = REPLY_TRAILER.exec(text)
-  const viewed = t && t[1] ? `${t[1]}/${t[2]}` : null
+  const viewed = t && t[4] ? `${t[4]}/${t[5]}` : null
   const body = text.replace(REPLY_TRAILER, '').trim()
   const low = body.toLowerCase()
   const heads = [...new Set([...options.map(o => optionHead(o.label)), ...(options.length ? [] : VERBS)])].filter(Boolean).sort((a, b) => b.length - a.length)
@@ -436,7 +455,7 @@ export function sprintMembers(json: string): { id: string; sprint: string }[] {
 }
 
 /**
- * Which REQs are in flight: started (past phase 0) and not merged or aborted (the deck holds only those), and
+ * Which REQs are in flight: started (past phase 0) and not shipped, merged or aborted (the deck holds only those), and
  * either not yet at their last phase or waiting at a gate. 0.8.1: a REQ waiting at the ship gate is in flight —
  * it is the one gate left to answer; 0.7.0 dropped it, and with it the band. A REQ at ship with no marker, or
  * one that has not begun, is history.
@@ -448,7 +467,7 @@ export function inFlight(reqs: readonly FlightReq[]): FlightReq[] {
 /**
  * One row of the narrow list home: the gate state, the last round's decision and how many
  * rounds, findings that need a call at review, the viewed count at implement and review,
- * whether the predict (architect) or summary (ship) ask was answered (predict: or `unsure`), and the wait.
+ * whether an older toolkit's summary ask (ship) was answered, and the wait.
  */
 export function phaseLine(c: {
   n: number
@@ -466,9 +485,8 @@ export function phaseLine(c: {
   if (c.n === 4 && c.needCall) parts.push(`${c.needCall} need${c.needCall > 1 ? '' : 's'} a call`)
   if (last && c.state !== 'gate') parts.push(`${last.decision} · ${gates.length} round${gates.length > 1 ? 's' : ''}`)
   else if (last) parts.push(`last: ${last.decision}`)
-  const ask = c.n === 2 ? c.rounds.find(r => r.decision === 'predict') : c.n === 5 ? c.rounds.find(r => r.decision === 'summary') : undefined
-  // 1.15: `unsure` ("not sure — I can't guess yet") is kept apart from a skip, so stats can tell the two apart.
-  if (ask) parts.push(`${c.n === 2 ? 'predict' : 'summary'} ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : c.n === 2 && /^unsure\b/i.test(ask.note) ? 'unsure' : 'answered'}`)
+  const ask = c.n === 5 ? c.rounds.find(r => r.decision === 'summary') : undefined
+  if (ask) parts.push(`summary ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : 'answered'}`)
   if ((c.n === 3 || c.n === 4) && c.viewed && c.viewed.m > 0) parts.push(`viewed ${c.viewed.n}/${c.viewed.m}`)
   if (c.state === 'gate' && c.waiting) parts.push(`waiting ${c.waiting}`)
   if (!parts.length) parts.push(c.state === 'todo' ? '' : c.state === 'now' ? 'in progress' : c.state === 'gate' ? 'at the gate' : 'cleared')

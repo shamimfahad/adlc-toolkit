@@ -3,12 +3,12 @@
 // Lives outside core/ on purpose: the build copies core/extras to users, and tests are not theirs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { readerOf, autoPhasesOf, ASK_LINE } from '../../core/extras/claude/hooks/adlc-trail.mjs';
+import { readerOf, autoPhasesOf, ASK_LINE, TRAILER, isFinished } from '../../core/extras/claude/hooks/adlc-trail.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'core', 'extras', 'claude', 'hooks', 'adlc-trail.mjs');
 const NOW = Date.parse('2026-11-08T12:00:00Z');
@@ -314,6 +314,152 @@ test('trail reader: autoPhases from gate-decisions.md (APPROVE counts, HALT does
   const w = vault(recent, { 'gate-decisions.md': '## [t] REVIEW gate — HALT\n' });
   t.after(w.done);
   assert.match(run(w, 'reader', '--req', 'REQ-900-fixture', '--by', ME), /^warm — you answered 1 gate · last under an hour ago$/);
+});
+
+// ---------- the address: the item, gate and round a cockpit reply answers (GATE-PROTOCOL → The address) ----------
+
+const OPEN = () => ({ 5: { gates: [{ at: hoursAgo(0), card: { verdict: 'v' } }] } });
+const gate = (v, note, ...more) => spawnSync(process.execPath, [SCRIPT, 'gate', '--req', 'REQ-900-fixture', '--decision', 'approve', '--note', note, '--by', ME, ...more, '--vault', v.vault], { encoding: 'utf8', cwd: v.root });
+
+test('TRAILER: the addressed and the older forms', () => {
+  const groups = (s) => { const m = TRAILER.exec(s); return m && m.slice(1); };
+  assert.deepEqual(groups('approve\n\n[flightdeck] REQ-sf-042 · implement gate · round 2 · viewed 4/7 files'), ['REQ-sf-042', 'implement', '2', '4', '7']);
+  assert.deepEqual(groups('approve\n\n[flightdeck] BUG-017 · ship gate · round 1 · pane'), ['BUG-017', 'ship', '1', undefined, undefined]);
+  assert.deepEqual(groups('approve [flightdeck] viewed 1/1 file'), [undefined, undefined, undefined, '1', '1']);
+  assert.deepEqual(groups('approve\n\n[flightdeck] pane'), [undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(groups('approve [flightdeck] REQ-1 · ship gate · pane'), null); // half an address is no trailer
+  assert.equal(groups('[flightdeck] pane, then more words'), null);
+});
+
+test('trail gate: an addressed reply with a viewed count closes the round and is marked addressed', (t) => {
+  const v = vault(OPEN());
+  t.after(v.done);
+  const r = gate(v, 'approve but watch the cap\n\n[flightdeck] REQ-900 · ship gate · round 1 · viewed 4/7 files');
+  assert.equal(r.status, 0, r.stderr);
+  const [g, ...rest] = v.state().phases[5].gates;
+  assert.equal(rest.length, 0);
+  assert.deepEqual([g.decision, g.note, g.viewed, g.via, g.addressed], ['approve', 'approve but watch the cap', '4/7', 'pane', true]);
+});
+
+test('trail gate: an addressed reply ending in pane; the ID and the full folder name both name the item', (t) => {
+  for (const id of ['REQ-900', 'REQ-900-fixture']) {
+    const v = vault(OPEN());
+    t.after(v.done);
+    const r = gate(v, `approve\n\n[flightdeck] ${id} · ship gate · round 1 · pane`);
+    assert.equal(r.status, 0, r.stderr);
+    const g = v.state().phases[5].gates[0];
+    assert.deepEqual([g.decision, g.note, g.viewed, g.via, g.addressed], ['approve', undefined, undefined, 'pane', true]);
+  }
+});
+
+test('trail gate: the older trailers still parse, with no address; a typed reply has neither', (t) => {
+  const v = vault({});
+  t.after(v.done);
+  assert.equal(gate(v, 'approve\n\n[flightdeck] viewed 4/7 files').status, 0);
+  assert.equal(gate(v, 'approve\n\n[flightdeck] pane').status, 0);
+  assert.equal(gate(v, 'approve').status, 0);
+  assert.deepEqual(v.state().phases[5].gates.map((g) => [g.via, g.viewed, g.note, g.addressed]), [['pane', '4/7', undefined, undefined], ['pane', undefined, undefined, undefined], ['typed', undefined, undefined, undefined]]);
+});
+
+test('trail gate: a reply addressed to another item is refused and nothing is written', (t) => {
+  const v = vault(OPEN());
+  t.after(v.done);
+  const file = join(v.folder, 'pipeline-state.json');
+  const before = readFileSync(file, 'utf8');
+  for (const id of ['REQ-901-other', 'REQ-900-other-slug', 'REQ-9', 'BUG-900-fixture']) {
+    const r = gate(v, `approve\n\n[flightdeck] ${id} · ship gate · round 1 · pane`);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, `trail: reply addressed to ${id}, not REQ-900-fixture — not recorded\n`);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  }
+});
+
+test('trail gate: a gate or round that differs is recorded — the skill judges those', (t) => {
+  const v = vault(OPEN());
+  t.after(v.done);
+  assert.equal(gate(v, 'approve\n\n[flightdeck] REQ-900 · verify gate · round 9 · pane').status, 0);
+  assert.equal(v.state().phases[5].gates[0].addressed, true);
+});
+
+// ---------- a shipped item is finished: the hook leaves it alone, stats count it with the records ----------
+
+test('finished items: status shipped, and the older signals, are not in flight', (t) => {
+  const setState = (v, over) => writeFileSync(join(v.folder, 'pipeline-state.json'), JSON.stringify({ req: 'REQ-900-fixture', phases: {}, ...over }));
+  const start = (v) => {
+    const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8', cwd: v.root, input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: v.root, session_id: 's1' }) });
+    assert.equal(r.status, 0, r.stderr);
+    return Object.keys(v.state().phases).length;
+  };
+  const v = vault({});
+  t.after(v.done);
+  for (const done of [{ currentPhase: 5, gateState: 'cleared', status: 'shipped' }, { currentPhase: 1, gateState: 'cleared', status: 'shipped' }, { currentPhase: 5, gateState: 'awaiting', prState: 'merged' }, { currentPhase: 5, gateState: 'cleared', prState: 'awaiting-user-action' }]) {
+    setState(v, done);
+    assert.equal(start(v), 0, JSON.stringify(done));
+    const s = JSON.parse(run(v, 'stats', '--json'));
+    assert.deepEqual([s.items, s.inFlight, s.records], [1, 0, 1]);
+  }
+  setState(v, { currentPhase: 5, gateState: 'awaiting' });
+  assert.equal(start(v), 1); // control: a ship gate still open is in flight
+  assert.equal(JSON.parse(run(v, 'stats', '--json')).inFlight, 1);
+});
+
+// One table, every reader: the hook, the mod's isActive (read as text and run), the statusline, the index and the compact brief.
+const FINISHED = [
+  [true, 'shipped', { currentPhase: 5, gateState: 'cleared', status: 'shipped' }],
+  [true, 'reported merge', { currentPhase: 5, gateState: 'awaiting', prState: 'merged' }],
+  [true, 'old REQ approved at ship', { currentPhase: 5, gateState: 'cleared', currentPhaseGate: 'ship', prState: 'awaiting-user-action' }],
+  [true, 'old REQ, no gate name', { currentPhase: 5, gateState: 'cleared' }],
+  [true, 'old bug approved at ship', { kind: 'bugfix', currentPhase: 5, gateState: 'cleared', currentPhaseGate: 'ship' }],
+  [true, 'old task approved at ship', { kind: 'task', currentPhase: 3, gateState: 'cleared', currentPhaseGate: 'ship' }],
+  [false, 'phase 5, verify cleared: ship under way', { currentPhase: 5, gateState: 'cleared', currentPhaseGate: 'verify' }],
+  [false, 'phase 5, ship open', { currentPhase: 5, gateState: 'awaiting', currentPhaseGate: 'ship' }],
+  [false, 'REQ at phase 3', { currentPhase: 3, gateState: 'cleared', currentPhaseGate: 'implement' }],
+  [false, 'task past its plan gate', { kind: 'task', currentPhase: 1, gateState: 'cleared', currentPhaseGate: 'plan' }],
+  [false, 'task implementing', { kind: 'task', currentPhase: 3, gateState: 'cleared', currentPhaseGate: 'plan' }],
+];
+const CORE = join(dirname(SCRIPT), '..', '..', '..');
+
+/** The mod's own isActive, lifted from model.ts with its helpers and stripped of types. */
+async function modIsActive() {
+  const src = readFileSync(join(CORE, 'extras', 'claude', 'mods', 'adlc-flightdeck', 'hooks', 'model.ts'), 'utf8');
+  const from = src.indexOf('const lastPhaseOf'), start = src.indexOf('export function isActive'), end = src.indexOf('\n}', start) + 2;
+  assert.ok(from >= 0 && start > from, 'isActive or lastPhaseOf moved in model.ts');
+  const js = src.slice(from, end).replace(/: (?:PipelineState|boolean)\b/g, '');
+  return (await import(`data:text/javascript,${encodeURIComponent(`const REQ_PHASES = [1, 2, 3, 4, 5];\n${js}`)}`)).isActive;
+}
+
+test('finished: the hook, the mod, the statusline, the index and the compact brief agree', async (t) => {
+  const isActive = await modIsActive();
+  for (const [done, name, st] of FINISHED) {
+    for (const marker of [false, true]) {
+      const v = vault({}, marker ? { '.awaiting-approval': 'Phase: ship\n' } : {});
+      t.after(v.done);
+      writeFileSync(join(v.folder, 'pipeline-state.json'), JSON.stringify(st));
+      const label = `${name}${marker ? ' + marker' : ''}`;
+      const want = marker ? st.status === 'shipped' || st.prState === 'merged' : done; // the marker wins over a cleared gate only
+      assert.equal(isFinished(st, marker), want, `hook: ${label}`);
+      assert.equal(!isActive(st, marker), want, `mod: ${label}`);
+      const sh = (file, input, ...args) => spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', cwd: v.root, input: JSON.stringify(input) });
+      assert.equal(sh(join(CORE, 'extras', 'claude', 'statusline', 'adlc-statusline.mjs'), { cwd: v.root }).stdout === '', want, `statusline: ${label}`);
+      assert.equal(sh(join(CORE, '..', 'scripts', 'vault-gen.mjs'), {}, 'index', '--vault', v.vault).status, 0);
+      assert.equal(!/\| in flight/.test(readFileSync(join(v.vault, 'index.md'), 'utf8')), want, `index: ${label}`);
+      const brief = sh(join(CORE, 'extras', 'claude', 'hooks', 'adlc-knowledge.mjs'), { hook_event_name: 'SessionStart', source: 'compact', cwd: v.root });
+      assert.equal(!brief.stdout.includes('REQ-900-fixture'), want, `compact brief: ${label}`);
+    }
+  }
+});
+
+test('compact brief: the item at a gate wins over one touched later', (t) => {
+  const v = vault({}, { '.awaiting-approval': 'Phase: ship\n' });
+  t.after(v.done);
+  const later = join(v.vault, 'specs', 'REQ-901-later');
+  mkdirSync(later);
+  writeFileSync(join(later, 'pipeline-state.json'), JSON.stringify({ currentPhase: 2, gateState: 'cleared', currentPhaseGate: 'architect' }));
+  utimesSync(join(v.folder, 'pipeline-state.json'), new Date(NOW - 9e6), new Date(NOW - 9e6));
+  const r = spawnSync(process.execPath, [join(CORE, 'extras', 'claude', 'hooks', 'adlc-knowledge.mjs')], { encoding: 'utf8', cwd: v.root, input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact', cwd: v.root }) });
+  assert.match(r.stdout, /REQ-900-fixture/);
+  assert.doesNotMatch(r.stdout, /REQ-901-later/);
 });
 
 // ---------- the hook's Stop path (AC7), the way Claude Code runs it: event JSON on stdin ----------

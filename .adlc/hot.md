@@ -59,3 +59,11 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-11] component | flightdeck-renderer — filled; adlc-ui updated
 
 ## [2026-12-11] ship-gate-cleared | REQ-004-a2ui-renderer
+
+## [2026-12-12] work-path-set | BUG-001-flightdeck-worktree-reqs | branch at /Users/shamimfahad/code/adlc-toolkit (bugfix/BUG-001-flightdeck-worktree-reqs, off feat/debrief-in-the-gate)
+
+## [2026-12-24] config-templates | updated: config-template.yml, merge-checklist-template.md, pr-template.md, record-template.md
+
+## [2026-12-24] config-migrate | added: autonomy.summary (commented, as the template ships it)
+
+## [2026-12-24] config-migrate | gitattributes: +plan/risk-register.md, plan/gap-register.md, plan/challenge-log.md

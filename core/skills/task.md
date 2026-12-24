@@ -29,7 +29,7 @@ The defining feature: `/task` is **self-triaging**. Small work runs here; work t
 1. **Read the toolkit ETHOS** (`$TOOLKIT_PATH/ETHOS.md`) **, the gate protocol** (`$TOOLKIT_PATH/core/GATE-PROTOCOL.md`)**, the voice guide** (`$TOOLKIT_PATH/core/VOICE.md`)**, and the vault layout** (`$TOOLKIT_PATH/core/VAULT-LAYOUT.md` — where work records live on disk; never hard-code a path under `specs/`, `bugs/`, or `sprints/`) — the shared gate-card format used at both gates below.
 2. **Load vault basics.** `.adlc/CLAUDE.md`, `now.md`, `hot.md` (last 20), `config.yml`, `context/project-overview.md`, `context/conventions.md`.
 2a. **A planned draft?** If invoked with a planned draft written by `/roadmap` — a path under `.adlc/plan/drafts/`, a draft's file name, or a bare plan ID (`pl-012`) — follow VAULT-LAYOUT's `promote(draft)`. It drives steps 3–5 (ID, slug from the draft's file name, folder with the draft copied in as `requirement.md`); skip step 6. If `promote` returns a REQ that already exists, mint and create nothing: say where it stands in one line and hand it to `/proceed <REQ ID>`, which resumes it from its `pipeline-state.json`.
-3. **Assign the REQ ID.** Mint it per `config.yml` → `req.id_scheme` (default `sequential`), exactly as `/spec` preflight does — one scan per VAULT-LAYOUT's `mint` rule, folders **and** records to depth 4, which covers every month bucket, every author folder, `_archive/`, and merged items whose working set was deleted. `sequential` takes max+1 padded to 3 (`REQ-NNN`); `prefixed` (`REQ-<req.prefix>-NNN`) narrows the `-name` to `REQ-<req.prefix>-*` but keeps the depth — scoped to your own author folder it would re-mint someone else's live IDs; `ticket` takes the issue key when invoked with an issue ref + `sources.issues`, else falls back to prefixed/sequential, noting it. `/task` uses the **same ID namespace and `specs/` tree as `/spec`** — this is what makes escalation to `/proceed` a clean handoff rather than a migration. Throughout, `REQ-NNN` denotes the assigned ID in whatever form the scheme produced.
+3. **Assign the REQ ID.** Mint it per `config.yml` → `req.id_scheme` (default `sequential`), exactly as `/spec` preflight does — one scan per VAULT-LAYOUT's `mint` rule, folders **and** records to depth 4, which covers every month bucket, every author folder, `_archive/`, and finished items whose working set was deleted. `sequential` takes max+1 padded to 3 (`REQ-NNN`); `prefixed` (`REQ-<req.prefix>-NNN`) narrows the `-name` to `REQ-<req.prefix>-*` but keeps the depth — scoped to your own author folder it would re-mint someone else's live IDs; `ticket` takes the issue key when invoked with an issue ref + `sources.issues`, else falls back to prefixed/sequential, noting it. `/task` uses the **same ID namespace and `specs/` tree as `/spec`** — this is what makes escalation to `/proceed` a clean handoff rather than a migration. Throughout, `REQ-NNN` denotes the assigned ID in whatever form the scheme produced.
 4. **Determine the slug.** Short kebab-case, ≤40 chars.
 5. **Create the REQ folder.** Same rule as `/spec` preflight step 5: read `config.yml` → `layout.partition`; `none` gives `specs/REQ-NNN-<slug>`, `month-author` gives `specs/<YYYY-MM>/<author>/REQ-NNN-<slug>` — today's month (the creation month, fixed from here) and `<author>` the first of `layout.author`, `req.prefix`, initials from `git config user.name`, or `_`. `mkdir -p` the parents. **That vault-relative path is `<REQ_PATH>` below** — no `.adlc/` prefix, so paths read `.adlc/<REQ_PATH>/…`, and agent dispatch prompts get it written out in full (the agents resolve nothing).
 6. **Resolve a source reference (optional).** Same resolver as `/spec` preflight step 6 (issue ref / URL via `gh` → MCP → fetch when `sources.issues` is set). Additive; never blocks.
@@ -127,7 +127,7 @@ MY READ  approve — clean small change; nothing forces escalation
 Decision →  approve · escalate · revise <what> · abort
 ```
 
-The answer is the user's next message: read its first words for the option and treat the rest as their note; a reply that names no option gets an answer and the `Decision →` line again, and the marker stays. Record the answer first — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision <option> --note "<the reply, verbatim>"` (GATE-PROTOCOL → *The trail*); the same at the wrap-up gate.
+The answer is the user's next message: read its first words for the option and treat the rest as their note; a reply that names no option gets an answer and the `Decision →` line again, and the marker stays; one whose last line is a cockpit address for another item, another gate or an older round is not an answer (GATE-PROTOCOL → *The address*): say so in one line, re-emit the card, and end the turn. Record the answer first — `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <REQ_PATH> --decision <option> --note "<the reply, verbatim>"` (GATE-PROTOCOL → *The trail*); the same at the wrap-up gate.
 
 On `approve`: delete the marker, set `gateState: "cleared"`, append `## [DATE] task-plan-cleared | REQ-NNN-<slug>` to `hot.md`, continue to Phase 2.
 On `escalate`: delete the marker, then follow **Escalation handoff**.
@@ -177,12 +177,14 @@ Run `/review` **step 0** first — the `verify:` commands from `config.yml`; a `
 - Process lesson candidates: read `lesson-candidates.md`, check each against existing lessons on this branch and on `origin/<base-branch>` (exactly `/wrapup` step 2 — `git -C <workPath> ls-tree …`, the age line, the skip line), issue a verdict on each (`promote` / `demote-to-gotcha` / `discard`), append the `## Candidate verdicts` table. **Unlike `/bugfix`, zero non-discard verdicts is allowed** — a small task may legitimately produce no lasting knowledge; sweep honestly and a clean "nothing to keep" is fine, no forced capture.
 - Write any promoted lessons / gotchas to the vault (the stub's table only; `Detectable` column in the verdict table as `/wrapup` step 3). Lesson IDs are `LESSON-<REQ_ID>-<n>` — scan per `core/VAULT-LAYOUT.md` → `mint(lesson)`, never a vault-wide count.
 - **Write the record** `.adlc/<REQ_PATH>.md` exactly as `/wrapup` step 3b — the slim path writes the same file, under the same 8KB cap the budget hook enforces; a `/task` record is usually under 3KB (`Path kind: /task`). A `/task` writes no story and no design as built, so its record leaves out `## Design as built` and `## Story`.
-- Update navigation: `hot.md` (req-ready entry + any artifacts), `now.md` (clear active focus if this was it); then run the generators — `node $TOOLKIT_PATH/scripts/adlc.mjs lessons --vault .adlc` (if a lesson was written) and `node $TOOLKIT_PATH/scripts/adlc.mjs index --vault .adlc` (always — the record is a new row). Never edit `index.md` or `lessons.md` by hand.
+- Update navigation: `hot.md` (any artifacts; the `req-shipped` line waits for the gate's `approve`); then run the generators — `node $TOOLKIT_PATH/scripts/adlc.mjs lessons --vault .adlc` (if a lesson was written) and `node $TOOLKIT_PATH/scripts/adlc.mjs index --vault .adlc` (always — the record is a new row). Never edit `index.md` or `lessons.md` by hand.
 - Repo-doc sweep, same as `/wrapup` step 1: grep the doc surface for the changed symbols, list stale claims with corrected facts under NEEDS YOU, apply on approve.
 - Draft `pr-draft.md` (title + body, change summary, lessons captured) and `merge-checklist.md` — same shapes as `/wrapup`, slimmer body.
 - Source write-back (optional, gated): same rule as `/wrapup` step 5a — only if `sources.write` lists the tracker and this REQ links an issue; drafted, never auto-sent.
 
 ### 3. Ship gate card
+
+Before the card, set `currentPhase: 3`, `gateState: "awaiting"` and `currentPhaseGate: "ship"` in `pipeline-state.json` (3 is a task's last phase).
 
 Emit per the gate protocol — one consolidated review + ship gate:
 
@@ -191,7 +193,7 @@ Emit per the gate protocol — one consolidated review + ship gate:
 - **READY** — reviewers run (correctness, reflector, +ui if UI touched) with UI tier/counts or "n/a — no UI surface"; files changed `<N>` +a/-b, tests added/updated; commit drafted; knowledge (promoted `L-REQ-NNN-n` / gotcha `^gNN` / "nothing to keep — confirmed"; dedup basis when a lesson was considered); PR draft + merge checklist.
 - **CHECKS** — acceptance met · tests pass · no debug artifacts.
 - **MY READ** — recommendation + why (never approve while a Critical stands).
-- **Decision** — the last line, `Decision →`, with the same options in the marker (`Phase: ship`, `Gate: 2/2`): **approve** (run the merge checklist), **fix** (`<ids>`, then re-verify), **revise**, **merged** (after you merge — finalize state, log to `hot.md`), **abort** (halts without merging). Mark the one `MY READ` names `(recommended)`. Then end your turn.
+- **Decision** — the last line, `Decision →`, with the same options in the marker (`Phase: ship`, `Gate: 2/2`): **approve** (ends the run — the user commits and opens the PR from the merge checklist), **fix** (`<ids>`, then re-verify), **revise**, **abort** (stops before the PR). Mark the one `MY READ` names `(recommended)`. Then end your turn.
 
 ```
 GATE 2/2 · Wrap up · REQ-NNN-<slug>  (task)
@@ -205,10 +207,11 @@ CHECKS   ✓ acceptance met · ✓ tests pass · ✓ no debug
 
 MY READ  approve — small, clean, covered
 
-Decision →  approve · fix <ids> · revise <what> · merged · abort
+Decision →  approve (recommended — ends the run; you open the PR) ·
+            fix <ids> · revise <what> · abort
 ```
 
-Gate clearance mirrors `/wrapup`: on `approve`, delete the marker, set `gateState: "cleared"`, log to `hot.md`; on `fix`, fix and re-verify, then rewrite the marker and re-emit the card; on `merged`, finalize `pipeline-state` (`terminal`/`prState: merged`), update `now.md`, log `## [DATE] req-merged | REQ-NNN-<slug>`.
+Gate clearance is `/wrapup`'s. On `approve` **the run ends**: do its whole `approve` branch before the turn ends — the approved doc edits; the record's ship line, `Status: shipped` and date (a `/task`'s ship line has no asks clause); `gateState: "cleared"`, phase 3 completed, `status: "shipped"` and `shippedAt` in `pipeline-state.json`; `## [DATE] req-shipped | REQ-NNN-<slug> | <one-line description>` in `hot.md`; the item off `now.md`; the index rebuilt; the marker deleted; then tell the user the run is over and to run the merge checklist. Nothing is recorded after that, a `merged` reply included. On `fix`, fix and re-verify, then rewrite the marker and re-emit the card.
 
 ## Escalation handoff
 

@@ -25,6 +25,8 @@ Match the project's commit/PR title format from `context/conventions.md`. If the
 
 One-paragraph what-and-why. Pull from the spec's Goal section, rewritten in past tense.
 
+Then the story's *Say it to your lead*, as its own paragraph — left out when `config.yml.autonomy.summary` is `false`.
+
 ### Acceptance criteria
 
 Reproduce the checklist from the spec, with each item marked ✓ as verified during /review.

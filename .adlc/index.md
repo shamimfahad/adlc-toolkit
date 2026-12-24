@@ -9,10 +9,11 @@ A table of contents for the vault, built from the files themselves. Each row lin
 
 `Path` is vault-relative: a **record** (`…/REQ-042-slug.md`, the one committed file per finished item) or an in-flight folder (`…/REQ-042-slug/`). Lessons: [[knowledge/lessons]] · Gotchas: [[knowledge/gotchas]] · Activity: [[hot]].
 
-| ID | Title | Status | Kind | Merged | Path |
+| ID | Title | Status | Kind | Shipped | Path |
 |---|---|---|---|---|---|
 | REQ-003 | [[specs/2026-11/sf/REQ-003-a2ui-contract|A2UI contract: lock the catalog, add `adlc.mjs ui`]] | ready-to-merge | /proceed | — | `specs/2026-11/sf/REQ-003-a2ui-contract.md` |
-| REQ-004 | [[specs/2026-12/sf/REQ-004-a2ui-renderer|The flightdeck draws through the A2UI catalog (mod 0.12.0 renderer)]] | in flight — phase 4 (cleared) | — | — | `specs/2026-12/sf/REQ-004-a2ui-renderer/` |
+| REQ-004 | [[specs/2026-12/sf/REQ-004-a2ui-renderer|flightdeck draws through the A2UI catalog (mod 0.12.0)]] | ready-to-merge | /proceed | — | `specs/2026-12/sf/REQ-004-a2ui-renderer.md` |
+| BUG-001 | [[bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs|The flightdeck can't see a REQ whose folder lives only in its worktree]] | in flight — phase 3 (awaiting) | — | — | `bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs/` |
 
 ## ADRs
 

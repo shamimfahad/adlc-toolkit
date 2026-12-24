@@ -19,7 +19,7 @@ This is pinned because the two conventions are indistinguishable at a glance and
 
 The same value is called `<BUG_PATH>` under `bugs/`. Same rules.
 
-**Two things live at `<REQ_PATH>` (1.9.0):** the **record** `<REQ_PATH>.md` — one committed file, written once at wrap-up, the item's permanent history — and the **working set** `<REQ_PATH>/` — every artifact the pipeline produced, local and gitignored, deleted on `merged` when the user says so. Skills write pipeline artifacts into the folder and the record beside it; nothing links *into* the folder from outside it, because on a teammate's clone the folder does not exist.
+**Two things live at `<REQ_PATH>` (1.9.0):** the **record** `<REQ_PATH>.md` — one committed file, written once at wrap-up, the item's permanent history — and the **working set** `<REQ_PATH>/` — every artifact the pipeline produced, local and gitignored, the user's to remove or archive any time after the run ends at ship. Skills write pipeline artifacts into the folder and the record beside it; nothing links *into* the folder from outside it, because on a teammate's clone the folder does not exist.
 
 The working set of a REQ holds `requirement.md`, `architecture.md` (the plan, brought up to date by `/wrapup` step 1b — `## As built` beside an untouched `## Blast radius`), `exploration.md`, `architecture-adversary.md`, `tasks/`, `commits-draft.md`, `verify-output.md`, `verification.md`, `review-log.md`, `review-packet.md`, `lesson-candidates.md`, `debrief.md` (the story, rewritten before every gate's marker since 1.15), `pr-draft.md`, `merge-checklist.md`, `source-writeback.md`, `pipeline-state.json`, `.awaiting-approval`, and `ui/aside.json` with its log `ui/asides.jsonl` (the model's note at a gate, written only by `adlc.mjs ui aside`; see `core/GATE-PROTOCOL.md` → *The aside*). A bug's holds `bug.md` and `investigation.md` instead of the spec and design, and no `debrief.md`. What must outlive the folder is copied into the record: since 1.15 that includes `## Design as built` (the diagram and the deviations from the plan) and `## Story` (what to say to your lead, what to watch).
 
@@ -34,9 +34,9 @@ A vault holds all of these at once, forever. Which one a *new* folder gets is se
 | 2 | `specs/_archive/REQ-042-slug/` | a **kept** working set, archived from a flat vault (the record stays at depth 1) |
 | 4 | `specs/_archive/2026-08/sf/REQ-042-slug/` | a kept working set, archived from a partitioned vault (the record stays at depth 3) |
 
-The record and the folder share a basename and sit side by side — Obsidian's folder-note convention. A record never moves; only a kept folder does. Vaults from before 1.9.0 have folders with no record beside them; `/config migrate` offers to write one per merged folder from its `requirement.md` / `verification.md`, or leaves it (both shapes stay readable).
+The record and the folder share a basename and sit side by side — Obsidian's folder-note convention. A record never moves; only a kept folder does. Vaults from before 1.9.0 have folders with no record beside them; `/config migrate` offers to write one per finished folder from its `requirement.md` / `verification.md`, or leaves it (both shapes stay readable).
 
-`bugs/` takes the same four shapes. `bugs/_archive/` does not exist yet — `/bugfix` has no `merged` terminal state to hang it on.
+`bugs/` takes the same four shapes. No skill moves a folder into `_archive/` on its own; a user who wants a kept folder out of the way does it, by the rule below.
 
 `sprints/` is month-only, no author segment:
 
@@ -100,15 +100,25 @@ There is no index file, no pointer file, and no symlink. The filesystem is the i
 
 ## `record(ID)` → `<REQ_PATH>.md`
 
-The record path is `resolve(ID)` with `.md` appended. When the folder has been deleted after merge, only the record exists; find it the same way, as a file:
+The record path is `resolve(ID)` with `.md` appended. When the folder has been deleted after the run ended, only the record exists; find it the same way, as a file:
 
 ```sh
 find .adlc/specs -maxdepth 4 -type f -name 'REQ-042-*.md'
 ```
 
-Strip `.adlc/` and `.md` and you have `<REQ_PATH>` again — so a skill that needs the item's history after the working set is gone (`/bugfix` appending to `## Later`, `/spec` looking for prior art, `/status` listing merged work) resolves exactly as before, minus the folder. **Zero folders and one record** means *merged and cleaned* — a terminal state, never something to recover or re-create. **One folder and one record** means merged, working set kept. **One folder, no record** means in flight (or pre-1.9.0 history).
+Strip `.adlc/` and `.md` and you have `<REQ_PATH>` again — so a skill that needs the item's history after the working set is gone (`/bugfix` appending to `## Later`, `/spec` looking for prior art, `/status` listing finished work) resolves exactly as before, minus the folder. **Zero folders and one record** means *shipped and cleaned* — a terminal state, never something to recover or re-create. **One folder and one record** means shipped, working set kept, unless its `.awaiting-approval` is there: then it is waiting at its ship gate, and still in flight. **One folder, no record** means in flight (or pre-1.9.0 history).
 
-A record is written once by the wrap-up step that produced it (≤8KB — the budget hook refuses more) and never edited afterwards, except: in the same `/wrapup` run, step 7c fills `## Goal` and `## Story` from the ship story; the ship gate's `approve` adds the phase-5 line to `## Trail` (before the merge, so the edit reaches the repo in the PR); `merged` fills the header's status and date; and `## Later` is append-only. Everything else about the item lives in `knowledge/` and is linked from the record by ID or anchor.
+A record is written once by the wrap-up step that produced it (≤8KB — the budget hook refuses more) and never edited afterwards, except: in the same `/wrapup` run, step 7c fills `## Goal` and `## Story` from the ship story; the ship gate's `approve` adds the phase-5 line to `## Trail` and fills the header's status and date (before the PR opens, so the edit reaches the repo in it); and `## Later` is append-only. **The run ends at that `approve`**: nothing is written after it, and whatever is in the PR is final for the item. A record's `Status: shipped` therefore says the run is over, not that the PR was merged; a record on the base branch says it was. Records and state from before this rule say `ready-to-merge` or `merged` (`prState: "merged"`, a header row `Opened → merged`): read them all as finished (*Finished*, below). Everything else about the item lives in `knowledge/` and is linked from the record by ID or anchor.
+
+### Finished — is this item's run over?
+
+One rule, for every reader of `pipeline-state.json`. The item is finished when any of these holds:
+
+- `status: "shipped"` — what the ship gate's `approve` writes;
+- `prState: "merged"` — an older run whose merge was reported;
+- **the ship gate is cleared**, all an older run wrote at `approve`: `gateState: "cleared"`, `currentPhase` at or past the kind's last phase (5; 3 when `kind` is `task`), and `currentPhaseGate` is `ship` or absent. An `.awaiting-approval` on disk overrules this one: the marker wins over a `gateState` that lags it.
+
+Phase 5 with `verify` as the last cleared gate is ship work under way, not finished. The hooks, the statusline, `index` and the cockpit apply the same rule.
 
 ## `mint(scheme)` → new ID
 
@@ -118,7 +128,7 @@ A record is written once by the wrap-up step that produced it (≤8KB — the bu
 | `prefixed` | same, with `-name 'REQ-<prefix>-*'` → highest + 1 within that prefix |
 | `ticket` | unchanged — the tracker owns the number |
 
-`maxdepth 4` means the scan covers every month, every author folder, **and** `_archive/`; `-o -type f` makes it cover **records** too, since a merged-and-cleaned item exists only as `REQ-042-slug.md`. All of these matter:
+`maxdepth 4` means the scan covers every month, every author folder, **and** `_archive/`; `-o -type f` makes it cover **records** too, since a shipped-and-cleaned item exists only as `REQ-042-slug.md`. All of these matter:
 
 - Skipping the archive re-mints retired numbers (the bug 1.4.3 had to fix). Skipping records does the same for every item whose working set was deleted — which, once a vault has run for a while, is most of them.
 - Skipping other author folders re-mints live IDs whenever `<author>` resolved to `_` on some machine, or when the vault is flat — which is every vault that hasn't migrated.
@@ -127,7 +137,7 @@ So **`prefixed` scans all author folders too.** Scoping it to `specs/*/<author>/
 
 Minting is not cheaper under a partitioned layout. It's a directory-name listing either way; the win here is browsing. If you need per-person ID safety, that comes from `req.id_scheme: prefixed`, which works identically in a flat vault.
 
-The same scan mints BUG IDs: `.adlc/bugs` and `-name 'BUG-*'`, folders and records alike. A bug leaves a record too, so a folders-only scan there re-mints the number of every merged bug whose working set was deleted.
+The same scan mints BUG IDs: `.adlc/bugs` and `-name 'BUG-*'`, folders and records alike. A bug leaves a record too, so a folders-only scan there re-mints the number of every finished bug whose working set was deleted.
 
 For an explicit ID supplied by the user, run the same scan and collision-check against it before accepting.
 
@@ -194,10 +204,10 @@ ls .adlc/knowledge/lessons/ | sed -n 's/^LESSON-<WORK_ID>-\([0-9][0-9]*\)-.*/\1/
 
 ```sh
 find .adlc/specs -maxdepth 4 -type d -name 'REQ-*' -not -path '*/_archive/*'      # active: in-flight folders (and kept, un-archived ones)
-find .adlc/specs -maxdepth 4 -type f -name 'REQ-*.md'                              # done: records — the dashboard's merged column on any clone
+find .adlc/specs -maxdepth 4 -type f -name 'REQ-*.md'                              # done: records — the dashboard's done column on any clone
 ```
 
-A folder whose record also exists is merged with its working set kept — list it under done, not active. `/status` and `/recover` take the active list from the first command and the done list from the second; `index` (the generator) does the same.
+A folder whose record also exists is finished with its working set kept — list it under done, not active, unless it is waiting at its ship gate (`record(ID)`, above). `/status` and `/recover` take the active list from the first command and the done list from the second; `index` (the generator) does the same.
 
 Planned drafts (`.adlc/plan/drafts/`) are never enumerated: they are not work in flight and not finished work. Both commands scan `specs/` only, so they cannot return one.
 
@@ -231,7 +241,7 @@ A draft is the spec template filled in, plus the planning rows (`Plan`, `Source`
 
 - Every `specs/**/REQ-*/` folder is gitignored — a draft inside one would never reach a teammate.
 - A `REQ-*` folder with no record beside it means *in flight* — every planned item would read as started work.
-- A `REQ-*.md` file beside a folder is the record and means *merged* — a draft named like one would read as finished.
+- A `REQ-*.md` file beside a folder is the record and means *finished* — a draft named like one would read as finished.
 
 **Plan IDs** are `pl-NNN`: lowercase, three digits, minted by `/roadmap` only (max+1 over `plan/drafts/`), kept for the life of the item. Lowercase so a plan ID can never read as a tracker key (`PROJ-8`) and never matches the work-item pattern above — no `REQ-*` scan, matcher or generator picks a draft up. Promotion gives the item a second, separate ID; the plan ID stays in the `Plan` row.
 
@@ -247,7 +257,7 @@ A file name resolves the same way with `-name '<file name>'`. Zero hits: say so 
 
 The one rule for turning a planned draft into a REQ. `/spec`, `/task`, `/proceed` and `/autopilot` point here; none restates it.
 
-1. **Read the draft.** If its `Status` is `dropped`, show the reason it carries and stop. If the vault is in a git repository and the draft is not tracked (`git ls-files --error-unmatch <draft>` fails), stop: the plan has to be committed before an item is started — an untracked `plan/` fails the clean-tree check in branch mode and is missing from a worktree. If its `REQ` row already holds an ID, it was promoted before: resolve that REQ per `resolve(ID)` and continue with it. Never create a second REQ for one draft. If the folder is not on this machine, say which case it is and stop — a record per `record(ID)` means merged; neither folder nor record means someone else started it on their branch.
+1. **Read the draft.** If its `Status` is `dropped`, show the reason it carries and stop. If the vault is in a git repository and the draft is not tracked (`git ls-files --error-unmatch <draft>` fails), stop: the plan has to be committed before an item is started — an untracked `plan/` fails the clean-tree check in branch mode and is missing from a worktree. If its `REQ` row already holds an ID, it was promoted before: resolve that REQ per `resolve(ID)` and continue with it. Never create a second REQ for one draft. If the folder is not on this machine, say which case it is and stop — a record per `record(ID)` means the item is finished; neither folder nor record means someone else started it on their branch.
 2. **Mint** the REQ ID per `mint(scheme)`. Under `ticket`, the draft's `Issue` row is the issue reference; if it is `—`, fall back exactly as `/spec` does and say so in one line.
 3. **Slug** = the draft's file name minus `pl-NNN-` and `.md`.
 4. **Create the REQ folder** per `layout.partition`, as `/spec` does. Copy the draft to `.adlc/<REQ_PATH>/requirement.md`, setting `REQ` to the minted ID and `Status` to `drafting`. Keep every other row, `Plan` included.

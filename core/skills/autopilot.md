@@ -43,7 +43,7 @@ Three independent axes, read from `config.yml.autonomy`, overridable by flag:
 - **git** — `read-only` (draft only; equivalent to top-level `git.mode: manual`), `commit` (checkpoint-commit to the feature branch), `commit+push` (also push the feature branch, fast-forward only). Capped by `git.mode` (see step 3). Never `main`, never force, never history rewrite.
 - **escalation** — `cautious` / `balanced` / `aggressive`. Passed to the decision-maker as its bias.
 
-Plus: `rework_cap_per_gate`, `rework_budget_total`, `confidence_floor`, `packet_max_bytes`, `hard_stops[]`, `notify{}`. The two human asks of 1.11 — `/architect`'s predict-first question and `/wrapup`'s review summary (`predict_first`, `review_summary`) — are skipped in this mode whatever the dials say: nobody is there to answer, and a decision-maker answering them would be theatre.
+Plus: `rework_cap_per_gate`, `rework_budget_total`, `confidence_floor`, `packet_max_bytes`, `hard_stops[]`, `notify{}`. One more, `summary`, belongs to the story and holds in every pipeline, this one included: `false` leaves `SAY IT TO YOUR LEAD` out of `debrief.md` and the PR draft (`debrief.md` step 4).
 
 ## Risk profile
 
@@ -90,7 +90,7 @@ at the gate:
 
 ### The story at a paused gate
 
-A phase skill run by `/autopilot` skips its own story step (`/spec` 4a, `/architect` 8a, `/implement` 7a, `/review` 7a). You write the story instead — `/debrief` steps 1–4 (`$TOOLKIT_PATH/core/skills/debrief.md`) with `--gate <phase>`, no ask put and nothing recorded (debrief step 2: the reader from the trail) — **only where the run stops for a person**: `gates: manual`, `gates: assisted`, a `forced_halt`, a HALT from the fast path or the decision-maker, or a circuit breaker. Write it before the pause, so the cockpit draws it above the gate's options and the card carries its first sentence as `IN ONE BREATH`. An auto-approved gate gets no story: nobody reads it. The ship story is always written — by `/wrapup` 7c, which runs here as in any run (the ask skipped, `skip` recorded), and again at the terminal gate (step 4 below).
+A phase skill run by `/autopilot` skips its own story step (`/spec` 4a, `/architect` 8a, `/implement` 7a, `/review` 7a). You write the story instead — `/debrief` steps 1–4 (`$TOOLKIT_PATH/core/skills/debrief.md`) with `--gate <phase>`, no ask put and nothing recorded (debrief step 2: the reader from the trail) — **only where the run stops for a person**: `gates: manual`, `gates: assisted`, a `forced_halt`, a HALT from the fast path or the decision-maker, or a circuit breaker. Write it before the pause, so the cockpit draws it above the gate's options and the card carries its first sentence as `IN ONE BREATH`. An auto-approved gate gets no story: nobody reads it. The ship story is always written — by `/wrapup` 7c, which runs here as in any run (the ask skipped, `skip` recorded), and again at the terminal gate (step 1 there).
 
 ### The gate packet (slow path only)
 
@@ -128,10 +128,10 @@ Halt the whole run if any trip (write the trip reason to `gate-decisions.md` and
 
 When phase 5 completes and the decision-maker (or fast path) APPROVEs the ship gate, do **not** merge or open the PR. Instead:
 
-1. Ensure the feature branch holds the checkpoint commits; under `commit+push`, fast-forward push it.
-2. Write `pr-draft.md` (as `/wrapup` does) — title, body, change summary, lesson references. Do not run `gh pr create`.
-3. Write `run-report.md` (see below).
-4. Run the debrief with the ask skipped — `/debrief` steps 1–4 with `--gate ship` (`$TOOLKIT_PATH/core/skills/debrief.md`). Nobody is there to answer, so its step 2 records `--note skip` and takes the reader from the trail (`handover` when the trail says so, else `lead`). It writes `debrief.md`; it shows nothing, and no line of the card below starts with `DEBRIEF · `.
+1. **The story.** Run `/wrapup` 7c again, ask skipped: `/debrief` steps 1–4 with `--gate ship` (`$TOOLKIT_PATH/core/skills/debrief.md`), then the record's `## Goal` and `## Story` and the PR draft's `### Summary` from it. Nobody is there to answer, so debrief step 2 reuses the round 7c recorded, or records `--note skip`; the reader comes from the trail (`handover` when it says so, else `lead`). It shows nothing, and no line of the card below starts with `DEBRIEF · `.
+2. **The PR draft.** Bring `pr-draft.md` up to date (as `/wrapup` does) — title, body, change summary, lesson references, and the story's `SAY IT TO YOUR LEAD` under `### Summary` unless `autonomy.summary` is `false`. Do not run `gh pr create`.
+3. **The run report.** Write `run-report.md` (see below).
+4. **End the run**, once 1–3 are on disk: `/wrapup` → *Gate clearance* → `approve`, whole and once — the record's ship line, `Status` and date, `status: "shipped"` and `shippedAt`, the `req-shipped` line, `now.md`, the index, the marker, then the last commit as the git tier allows (under `commit+push`, a fast-forward push, so the branch holds every checkpoint commit). When the decision-maker or the fast path cleared the gate there is no reply to record; when a person did (`gates: assisted` or `manual`), record it before step 1. Its closing message is the card below. **Nothing is written to the item after this step.** Leave `gateState` as `awaiting` until then, even though the verdict is in: a cleared ship gate reads as finished. That way a run cut off in steps 1–3 resumes here.
 5. Notify (if `notify.on_complete`).
 6. Emit the final review — a `RUN SUMMARY` card per `$TOOLKIT_PATH/core/GATE-PROTOCOL.md`. Unlike a phase gate it's a **handoff, not an approve/revise choice**: the autonomous run is done and the merge decision is now the human's. Keep the spine — what's done → what's left for you → your read.
 
@@ -146,12 +146,12 @@ RUN SUMMARY   decisions: <a> approve / <r> rework / <h> halt
 
 NEEDS YOU     1. review run-report.md and the diff
               2. open the PR from pr-draft.md
-              3. merge when satisfied; run any migrations noted in the report
+              3. merge or close it; run any migrations noted in the report
 
 MY READ       <e.g. "safe to land — all gates auto-approved, no near-misses"
                — or — "look closely at the review gate — it took two tries to pass">
 
-When merged, tell Claude `merged REQ-NNN-<slug>` to finalize state and log it.
+The run is over. The PR decides whether it goes in; nothing more is recorded here.
 ```
 
 ## `run-report.md`
@@ -163,7 +163,7 @@ The artifact that earns the autonomy. Write to `.adlc/<REQ_PATH>/autopilot-repor
 - **Reworks** — what looped and why; the recurring-failure tripwire status.
 - **Near-misses** — anything that *almost* escalated, so the human knows where it was close.
 - **Risk profile** and any forced hard-stop downgrades.
-- **Git** — commits made (hashes + messages), the drafted (un-opened) PR.
+- **Git** — commits made (hashes + messages), the drafted (un-opened) PR. The closing vault commit comes after this report; the final card's commit count includes it.
 - **Left for the human** — open the PR, merge, run migrations, anything the run deliberately did not do.
 
 ## Resumability
@@ -189,7 +189,7 @@ If `autonomy.notify.on_halt`, ping the user when the run halts (escalation needs
 
 `/autopilot` completes when:
 
-- All five phases ran; the ship gate cleared (deterministically or via the decision-maker).
+- All five phases ran; the ship gate cleared (deterministically or via the decision-maker) and `pipeline-state.json` says `status: "shipped"`.
 - Checkpoint commits exist on the feature branch; nothing is merged.
 - `pr-draft.md` and `run-report.md` are written; `gate-decisions.md` logs every gate.
 - The final review prompt is emitted and (if configured) the completion ping sent.

@@ -44,7 +44,7 @@ These flags assume `pipeline-state.json` is in sync with git reality. If state h
    - For an existing REQ, read `pipeline-state.json.currentPhase` and `.gateState`:
      - If `gateState: "awaiting"`, you're paused at a gate — re-emit the gate prompt for that phase. `gateState: "awaiting"` or a `.awaiting-approval` marker present — either one — means you are at a gate.
      - If `gateState: "cleared"`, the next phase is ready to run.
-     - If `currentPhase == 5` and `gateState: "cleared"`, the REQ is shipped — surface that and ask whether to mark `merged`.
+     - If the item is finished — `status: "shipped"`, or an older run's cleared ship gate (VAULT-LAYOUT → *Finished*) — the run is over; check this before "the next phase is ready". Phase 5 with `verify` as the last cleared gate is not finished: run `/wrapup`. When it is over, say so in one line and stop. The PR decides whether it goes in; there is nothing left to record.
 
 ## Invocation flags
 
@@ -178,7 +178,7 @@ Use when state is in sync but you've decided the most recent phase(s) need to be
 
    Append to `hot.md`: `## [DATE] req-reverted | REQ-NNN-<slug> | -<N> phases | <old-phase-name> → <new-phase-name>`.
 
-   If Phase 5 was included and knowledge entries were tombstoned, append per-entry: `## [DATE] knowledge-retracted | L-REQ-NNN-n — <title> (via revert)`.
+   If Phase 5 was included, also remove `status: "shipped"` and `shippedAt` from `pipeline-state.json`: the REQ is in flight again. If knowledge entries were tombstoned, append per-entry: `## [DATE] knowledge-retracted | L-REQ-NNN-n — <title> (via revert)`.
 
 7. **On `revise`:** edit `revert-plan.md` per feedback, re-emit the approval prompt.
 
@@ -190,7 +190,7 @@ After execution, the REQ is at the predecessor phase's "cleared" state, ready fo
 
 Use when you've decided this REQ should not ship at all. Distinct from `abort` in gate-response routing (which is part of the gate-time flow); `--cancel` is the explicit out-of-gate kill switch.
 
-If the REQ is already `terminal: "merged"` or `terminal: "aborted"` or `terminal: "cancelled"`, halt with a message.
+If the REQ is already `status: "shipped"` (or, from an older run, `prState: "merged"` or `terminal: "merged"`), or `terminal: "aborted"` or `terminal: "cancelled"`, halt with a message.
 
 **Steps:**
 
@@ -327,12 +327,13 @@ Your job as `/proceed` is the **outer loop**: invoke the skill, end the turn at 
 
 When the user replies at a gate, route the response:
 
-- **`approve`** → the phase skill handles cleanup (delete marker, set `gateState: "cleared"`, log to hot.md). You advance to the next phase.
+- **`approve`** → the phase skill handles cleanup (delete marker, set `gateState: "cleared"`, log to hot.md). You advance to the next phase. At ship there is none; see below.
 - **`revise: <text>`** → the phase skill handles revision. You stay in the same phase, re-emit the gate prompt after revision.
 - **`fix: <all|all-major|ids>`** (verify phase only) → the verify skill dispatches task-implementer for the resolved set — `all` is every actionable finding; needs-decision findings come back named on the re-emitted card. You stay in the verify phase, re-emit gate prompt after fixes.
-- **`merged`** (ship phase) → the wrapup skill finalizes state. You exit the loop with a "REQ complete" summary.
+- **`approve` at ship** → ends the run. The wrapup skill finishes the record and the state (`status: "shipped"`) and tells the user to open the PR; you exit the loop. There is no `merged` reply: nothing is recorded after ship.
 - **`abort`** → the phase skill rolls back its work. You exit the loop. The REQ is not deleted (unless the user explicitly confirms), but `pipeline-state.json` reflects the aborted state.
 - **A reply that names no option** (a question about a finding, a remark) → answer it, then end the turn with that gate's `Decision →` line again. The gate stays open; nothing is recorded.
+- **A reply addressed elsewhere** (its last line is a cockpit address for another item, another gate or an older round — GATE-PROTOCOL → *The address*) → not an answer. Say so in one line, re-emit the card, and end the turn; nothing is recorded.
 
 If a reply might name an option but you cannot tell which, ask which — don't guess — and end the turn there too.
 
@@ -354,7 +355,7 @@ Never skip a phase silently. If the state suggests a phase was skipped (e.g., `c
 
 If `config.yml` declares sibling repos and the spec marks tasks across multiple `repo:` fields:
 
-- `/architect` creates a worktree in each touched repo. Cross-repo REQs force `worktree` mode regardless of `config.yml.workflow.isolation`. `pipeline-state.json.repos` is a map of repo-id → `{path, workPath, worktree, branch, touched, merged}`.
+- `/architect` creates a worktree in each touched repo. Cross-repo REQs force `worktree` mode regardless of `config.yml.workflow.isolation`. `pipeline-state.json.repos` is a map of repo-id → `{path, workPath, worktree, branch, touched}`.
 - `/implement` dispatches task-implementer agents into the correct worktree per task.
 - `/review` runs reviewers against each repo's diff; findings are namespaced by repo in `verification.md` (narratives in `review-log.md`).
 - `/wrapup` drafts one PR per touched repo and produces a merge checklist that lists them in `mergeOrder` from `config.yml`.
@@ -389,8 +390,8 @@ This is read-only and doesn't change pipeline state.
 
 - `pipeline-state.currentPhase == 5`
 - `gateState == "cleared"` for ship
-- `prState == "merged"`
-- A final summary has been emitted in chat, listing what was built, what was learned, and links to the merged PR
+- `status == "shipped"`
+- The user has been told the run is over and to run the merge checklist; opening, merging or closing the PR is theirs
 
 OR when the user explicitly aborts, at which point a clean exit message is emitted.
 

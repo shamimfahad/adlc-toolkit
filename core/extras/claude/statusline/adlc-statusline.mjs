@@ -66,8 +66,11 @@ function scan(vault) {
     // No state file usually means a teammate's checkout, not an absent REQ:
     // pipeline-state.json is gitignored. Show it rather than dropping it.
     try { st = JSON.parse(readFileSync(join(folder, 'pipeline-state.json'), 'utf8')); } catch {}
-    if (st.prState === 'merged' || st.aborted) continue;
-    out.push({ id, phase: st.currentPhase, waiting: existsSync(join(folder, '.awaiting-approval')) });
+    const waiting = existsSync(join(folder, '.awaiting-approval'));
+    // finished: the trail hook's isFinished — shipped, or an older item's reported merge or cleared ship gate
+    if (st.status === 'shipped' || st.prState === 'merged' || st.aborted ||
+      (!waiting && st.gateState === 'cleared' && (st.currentPhase ?? 0) >= (st.kind === 'task' ? 3 : 5) && (st.currentPhaseGate ?? 'ship') === 'ship')) continue;
+    out.push({ id, phase: st.currentPhase, waiting });
   }
   return { reqs: out, strays };
 }

@@ -9,7 +9,7 @@ A table of contents for the vault, built from the files themselves. Each row lin
 
 `Path` is vault-relative: a **record** (`…/REQ-042-slug.md`, the one committed file per finished item) or an in-flight folder (`…/REQ-042-slug/`). Lessons: [[knowledge/lessons]] · Gotchas: [[knowledge/gotchas]] · Activity: [[hot]].
 
-| ID | Title | Status | Kind | Merged | Path |
+| ID | Title | Status | Kind | Shipped | Path |
 |---|---|---|---|---|---|
 | _(empty)_ | | | | | |
 

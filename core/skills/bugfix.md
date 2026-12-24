@@ -22,7 +22,7 @@ If during investigation the bug turns out to be larger than expected, **stop and
 
 1. **Read the toolkit ETHOS** (`$TOOLKIT_PATH/ETHOS.md`) **, the gate protocol** (`$TOOLKIT_PATH/core/GATE-PROTOCOL.md`)**, the voice guide** (`$TOOLKIT_PATH/core/VOICE.md`)**, and the vault layout** (`$TOOLKIT_PATH/core/VAULT-LAYOUT.md` — where work records live on disk; never hard-code a path under `specs/`, `bugs/`, or `sprints/`) — the shared gate-card format used at every gate below.
 2. **Load vault basics.** `.adlc/CLAUDE.md`, `now.md`, `hot.md` (last 20), `config.yml`, `context/conventions.md`, `context/architecture.md`.
-3. **Assign the BUG ID.** Mint it per `config.yml` → `req.id_scheme` (default `sequential`), applied to the `BUG` namespace, using the one scan from VAULT-LAYOUT's `mint` rule, applied to `bugs/`: `find .adlc/bugs -maxdepth 4 \( -type d -o -type f \) -name 'BUG-*'` — folders **and** records, to depth 4, so it covers every month bucket, every author folder, and merged bugs whose working set was deleted (their record still owns the number). `sequential` takes max+1, padded to 3 (`BUG-NNN`); `prefixed` (`BUG-<req.prefix>-NNN`) narrows the `-name` to `BUG-<req.prefix>-*` and keeps the depth — scoped to your own author folder it would re-mint someone else's live IDs; `ticket` takes the issue key when invoked with an issue ref + `sources.issues` (e.g. `BUG-842`), else falls back to prefixed/sequential, noting it. Throughout, `BUG-NNN` denotes the assigned ID in whatever form the scheme produced.
+3. **Assign the BUG ID.** Mint it per `config.yml` → `req.id_scheme` (default `sequential`), applied to the `BUG` namespace, using the one scan from VAULT-LAYOUT's `mint` rule, applied to `bugs/`: `find .adlc/bugs -maxdepth 4 \( -type d -o -type f \) -name 'BUG-*'` — folders **and** records, to depth 4, so it covers every month bucket, every author folder, and finished bugs whose working set was deleted (their record still owns the number). `sequential` takes max+1, padded to 3 (`BUG-NNN`); `prefixed` (`BUG-<req.prefix>-NNN`) narrows the `-name` to `BUG-<req.prefix>-*` and keeps the depth — scoped to your own author folder it would re-mint someone else's live IDs; `ticket` takes the issue key when invoked with an issue ref + `sources.issues` (e.g. `BUG-842`), else falls back to prefixed/sequential, noting it. Throughout, `BUG-NNN` denotes the assigned ID in whatever form the scheme produced.
 4. **Create the bug folder.** Read `config.yml` → `layout.partition`: `none` gives `bugs/BUG-NNN-<slug>`; `month-author` gives `bugs/<YYYY-MM>/<author>/BUG-NNN-<slug>`, where `<YYYY-MM>` is today's month (the month the bug folder is created — it never changes afterwards) and `<author>` is the first of `layout.author`, `req.prefix`, initials from `git config user.name`, or `_`. `mkdir -p` the parents, then create the folder. **That vault-relative path is `<BUG_PATH>` for the rest of this protocol** — it carries no `.adlc/` prefix, so every path below reads `.adlc/<BUG_PATH>/…`. Agent dispatch prompts get it written out in full — the agents resolve nothing.
 5. **Resolve a source reference (optional).** If invoked with an issue reference (e.g. `/bugfix #8`) or an issue URL, and `config.yml.sources.issues` is set (not `none`), resolve it with the same mechanism order as `/spec` (CLI such as `gh issue view <n> --json title,body,labels,comments,author,createdAt` first → MCP → URL fetch; default repo from `sources.repo`, a full URL overrides). This is the *same resolver* `/spec` uses. If a label indicates the issue is a feature rather than a defect, note it — the Phase 1 gate's `reframe` path will route it to `/spec`. If nothing resolves or no service is configured, print one line (`couldn't reach <service> for <ref> — drafting the report manually`) and continue; the seed is strictly additive.
 
@@ -78,7 +78,7 @@ MY READ  approve — repro is clean and reproduces the symptom
 Decision →  approve · revise <what> · reframe · abort
 ```
 
-**Every gate in this skill** (all five) runs the same way. Before its card, write `.adlc/<BUG_PATH>/.awaiting-approval` per GATE-PROTOCOL → *The marker* — `Phase:` and `Gate:` as that gate's **Decision** bullet names them, `REQ: BUG-NNN-<slug>`, `Ask:`, the card's options with their consequences under `Options:`, `Recommended:`, and the files the card names under `Files:` — and set `currentPhase`, `gateState: "awaiting"` and `currentPhaseGate` (the same name as `Phase:`) in `pipeline-state.json`. Then emit the card and end the turn. The answer is the user's next message: read its first words for the option and treat the rest as their note; a reply that names no option gets an answer and the `Decision →` line again, and the marker stays. Record every answer before acting on it: `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <BUG_PATH> --decision <option> --note "<the reply, verbatim>"` (GATE-PROTOCOL → *The trail*). On `approve`, delete the marker, set `gateState: "cleared"`, and advance; on `revise`, apply it, rewrite the marker and re-emit the card; on `abort`, ask once, plainly, and end the turn — act only on a yes in the next reply. If the conversation was compacted since the card, re-read this file, GATE-PROTOCOL and the marker first.
+**Every gate in this skill** (all five) runs the same way. Before its card, write `.adlc/<BUG_PATH>/.awaiting-approval` per GATE-PROTOCOL → *The marker* — `Phase:` and `Gate:` as that gate's **Decision** bullet names them, `REQ: BUG-NNN-<slug>`, `Ask:`, the card's options with their consequences under `Options:`, `Recommended:`, and the files the card names under `Files:` — and set `currentPhase`, `gateState: "awaiting"` and `currentPhaseGate` (the same name as `Phase:`) in `pipeline-state.json`. Then emit the card and end the turn. The answer is the user's next message: read its first words for the option and treat the rest as their note; a reply that names no option gets an answer and the `Decision →` line again, and the marker stays; one whose last line is a cockpit address for another item, another gate or an older round is not an answer (GATE-PROTOCOL → *The address*): say so in one line, re-emit the card, and end the turn. Record every answer before acting on it: `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault .adlc --req <BUG_PATH> --decision <option> --note "<the reply, verbatim>"` (GATE-PROTOCOL → *The trail*). On `approve`, delete the marker, set `gateState: "cleared"`, and advance (at the ship gate it ends the run instead: Phase 5 → *Gate clearance*); on `revise`, apply it, rewrite the marker and re-emit the card; on `abort`, ask once, plainly, and end the turn — act only on a yes in the next reply. If the conversation was compacted since the card, re-read this file, GATE-PROTOCOL and the marker first.
 
 On `approve`: delete the marker, clear the gate, advance.
 On `reframe`: delete the marker, archive `bug.md`, call `/spec` with the bug content as input, exit this skill.
@@ -273,16 +273,16 @@ Same rule as `/wrapup`'s step 5a. Only if `config.yml.sources.write` includes th
 
 Emit per the gate protocol — mirrors `/wrapup`'s ship gate, bug-scoped:
 
-- **Verdict** — "PR + vault ready — run the checklist".
+- **Verdict** — "PR + vault ready — approve to end the run".
 - **READY** — PR draft (`bug-fix-pr-draft.md`); merge checklist; vault capture in one line (candidates `<N>`; promoted `<L-BUG-NNN-n>`; gotchas `<^gNN>`; hot entries), then the dedup basis (`dedup vs origin/<base> as of <age>` / skipped).
 - **NEEDS YOU** — a drafted comment for the issue tracker, shown before sending (it is never sent without your OK); or, if no lesson or gotcha was kept at all, a confirmation — bug fixes usually teach something, so confirm that's right or reply `revise: capture` to take another pass through `bug.md` / `investigation.md` / `verification.md`. Omit if neither applies.
 - **CHECKS** — regression test in the diff · commit drafts landed in git log · no debug artifacts.
 - **MY READ** — recommendation + why.
-- **Decision** — the last line, `Decision →`, with the same options in the marker (`Phase: ship`, `Gate: 5/5`): **approve** (run the merge checklist), **revise**, **merged** (finalize after you merge), **abort** (halts without merging). Mark the one `MY READ` names `(recommended)`. Then end your turn.
+- **Decision** — the last line, `Decision →`, with the same options in the marker (`Phase: ship`, `Gate: 5/5`): **approve** (ends the run — the user commits and opens the PR from the merge checklist), **revise**, **abort** (stops before the PR). Mark the one `MY READ` names `(recommended)`. Then end your turn.
 
 ```
 GATE 5/5 · Wrap up · BUG-NNN-<slug>
-   PR + vault ready — run the checklist
+   PR + vault ready — approve to end the run
 
 READY       PR: bug-fix-pr-draft.md · merge-checklist.md
             knowledge saved: 1 gotcha (g14) · 1 activity-log entry
@@ -290,10 +290,15 @@ NEEDS YOU   (none — knowledge capture done)
 
 CHECKS      ✓ regression test in diff · ✓ commits in log · ✓ no debug
 
-MY READ     approve — fix is shipped-ready; knowledge captured
+MY READ     approve — the fix is ready to ship; knowledge captured
 
-Decision →  approve · revise <what> · merged · abort
+Decision →  approve (recommended — ends the run; you open the PR) ·
+            revise <what> · abort
 ```
+
+### Gate clearance
+
+`approve` **ends the run**. Do `/wrapup`'s whole *Gate clearance* → `approve` branch before the turn ends, on the bug's folder and record: the approved doc edits; the record's ship line (no asks clause), `Status: shipped` and date; `gateState: "cleared"`, phase 5 completed, `status: "shipped"` and `shippedAt` in `pipeline-state.json`; `## [DATE] req-shipped | BUG-NNN-<slug> | <one-line description>` in `hot.md`; the bug off `now.md`; the index rebuilt; the marker deleted. Then tell the user the run is over and to run the merge checklist: the PR decides whether the fix goes in. Nothing is recorded after that, a `merged` reply included.
 
 ## Constraints
 

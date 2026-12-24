@@ -1,10 +1,10 @@
 # The story, gate by gate
 
-The per-gate reference for `/debrief` (`$TOOLKIT_PATH/core/skills/debrief.md`). A story is written for one gate, named by `--gate <phase>`; **read only that gate's `## <gate>` section** — what the story may read there, and what each label holds there. Everything that holds at every gate — the voice, the head line, the eight labels, the structured-block rule, the reader rule, the ask — is in `debrief.md`, not here.
+The per-gate reference for `/debrief` (`$TOOLKIT_PATH/core/skills/debrief.md`). A story is written for one gate, named by `--gate <phase>`; **read only that gate's `## <gate>` section** — what the story may read there, and what each label holds there. Everything that holds at every gate — the voice, the head line, the eight labels, the structured-block rule, the reader rule, the ask, the `autonomy.summary` dial — is in `debrief.md`, not here.
 
 Each section's *Read* list is complete for its gate: it already includes what the gates before it read. Read nothing else. A file the story needs that is not on its list goes in your reply as `Packet-gap: <file> — <why>`, so this file gets fixed. Every gate also has `trail reader`'s line (debrief step 1) and the time now (UTC) for the head line.
 
-A label this section does not name holds what `debrief.md` says for every gate: `IN ONE BREATH` is one or two sentences whose first stands alone, and `WHY` is the problem today and the behaviour after, from `requirement.md`. A label with nothing to say at this gate says so in one sentence (`Nothing is built yet; the tasks bring their own tests.`) — the label stays.
+A label this section does not name holds what `debrief.md` says for every gate: `IN ONE BREATH` is one or two sentences whose first stands alone, and `WHY` is the problem today and the behaviour after, from `requirement.md`. *SAY IT TO YOUR LEAD* is left out at every gate, label and all, when `config.yml.autonomy.summary` is `false` (debrief step 4). A label with nothing to say at this gate says so in one sentence (`Nothing is built yet; the tasks bring their own tests.`) — the label stays.
 
 ## spec
 
@@ -44,7 +44,6 @@ A label this section does not name holds what `debrief.md` says for every gate: 
 - *WHAT CHANGED*: two or three sentences on where the change lives, then **one Mermaid fence of the component change** (five nodes or fewer), then the blast radius (the files this change will touch) as `◆` rows — every one planned.
 - *HOW*: the order of the work in a sentence with the task rail (`T1,T2 → T3 → T4,T5`), the decisions and their ADRs, then the table `T · what · files · tier`.
 - *WHAT WAS CHECKED*: the step-6 checklist and the stress-test, and what the tasks will test.
-- What the user predicted (`YOU SAID`) stays on the card and the cockpit page, not in the story.
 
 **Example**
 
@@ -130,7 +129,6 @@ Q How long can a customer wait? → Three attempts with backoff take about seven
 **Read**
 
 - everything the review gate reads (the implement list, plus `verification.md` up to "Findings at a glance");
-- the `summary` round's note, if one is recorded;
 - the record's `## Design as built`, if `/wrapup` step 3b wrote it.
 
 **Git** (reads only): as at implement.
@@ -140,7 +138,7 @@ Q How long can a customer wait? → Three attempts with backoff take about seven
 - *WHAT CHANGED*: a paragraph on what was built against the plan, then every changed file as a `◆` / `◇` row.
 - *HOW*: the order the work went in and the decisions that held.
 - *WHAT WAS CHECKED*: tests, findings and acceptance, often as one small table.
-- *SAY IT TO YOUR LEAD* and *WHAT TO WATCH* also go into the record's `## Story` (`/wrapup` 7c step 2), so write them to stand alone.
+- *SAY IT TO YOUR LEAD* and *WHAT TO WATCH* also go into the record's `## Story` (`/wrapup` 7c step 2), and the first into the PR draft's `### Summary`, so write them to stand alone.
 
 **Example**
 

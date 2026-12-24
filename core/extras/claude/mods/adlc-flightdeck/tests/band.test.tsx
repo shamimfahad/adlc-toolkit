@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import type { FlightBandInput, FlightBandState } from '../types'
-import { bandState, buildReq } from '../hooks/model'
+import { bandState, buildReq, isActive } from '../hooks/model'
 import { compactBrief, ownsWorktree, parseMarker, parseWorktreeList, pathSame, worktreeRoots } from '../hooks/vault'
 
 // The band's state (REQ-004 TASK-006, plan v1.17 §3): the precedence table, and the `blocked` causes wired to the events
@@ -286,6 +286,68 @@ describe('BUG-001: worktree REQs reach the deck', () => {
     const row = await rowAfterScans($, w)
     expect(row).toMatch(/REQ-sf-034 · implement · .*1 in flight/)
     expect(row).not.toMatch(/REQ-sf-036/)
+  })
+})
+
+describe('0.12.2: the run ends at ship approve', () => {
+  test('isActive: shipped, merged, aborted and a cleared ship gate are finished; a ship gate still open is not', () => {
+    const ship = { currentPhase: 5, currentPhaseGate: 'ship' }
+    expect(isActive({ ...ship, gateState: 'cleared', status: 'shipped' })).toBe(false)
+    expect(isActive({ ...ship, gateState: 'awaiting', status: 'shipped' }, true)).toBe(false) // a leftover marker does not bring it back
+    expect(isActive({ ...ship, gateState: 'cleared', prState: 'awaiting-user-action' })).toBe(false) // approved under an older toolkit
+    expect(isActive({ currentPhase: 5, gateState: 'cleared' })).toBe(false)
+    expect(isActive({ ...ship, gateState: 'awaiting' })).toBe(true)
+    expect(isActive({ ...ship, gateState: 'cleared' }, true)).toBe(true) // the marker wins over a gateState that lags it
+    expect(isActive({ currentPhase: 5, currentPhaseGate: 'verify', gateState: 'cleared' })).toBe(true) // ship under way: the cleared gate is the last one
+    expect(isActive({ currentPhase: 4, currentPhaseGate: 'verify', gateState: 'cleared' })).toBe(true)
+    expect(isActive({ currentPhase: 5, prState: 'merged' })).toBe(false)
+    expect(isActive({ currentPhase: 3, aborted: true })).toBe(false)
+    // `/task` ends at its own phase 3; a full REQ whose implement gate cleared goes on to review.
+    expect(isActive({ kind: 'task', currentPhase: 3, currentPhaseGate: 'ship', gateState: 'cleared' })).toBe(false)
+    expect(isActive({ kind: 'task', currentPhase: 3, currentPhaseGate: 'ship', gateState: 'awaiting' })).toBe(true)
+    expect(isActive({ kind: 'task', currentPhase: 1, currentPhaseGate: 'plan', gateState: 'cleared' })).toBe(true)
+    expect(isActive({ currentPhase: 3, currentPhaseGate: 'implement', gateState: 'cleared' })).toBe(true)
+  })
+
+  const BUG = 'D:/repo/.adlc/bugs/2026-12/sf/BUG-sf-007-null-ref'
+  const SHIP = (id: string) => `Phase: ship\nREQ: ${id}\nGate: 5/5\nAsk: Ship it?\nOptions:\n  - approve — run the merge checklist`
+  const main = { [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }) }
+  for (const [name, folder, id, kind] of [
+    ['a REQ', 'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry', 'REQ-sf-036', undefined], ['a BUG', BUG, 'BUG-sf-007', 'bugfix'],
+  ] as const) {
+    const st = { ...(kind ? { kind } : {}), currentPhase: 5, currentPhaseGate: 'ship' }
+    for (const [how, more] of [['shipped', { gateState: 'cleared', status: 'shipped', shippedAt: '2026-12-24T10:00Z' }], ['approved under an older toolkit', { gateState: 'cleared', prState: 'awaiting-user-action' }]] as const) {
+      test(`${name} ${how} is history, not in flight, even with every unshipped item shown`, async ($, on) => {
+        const items: { id: string; state: string }[][] = []
+        const decks: { reqs: { id: string }[] }[] = []
+        on('state.set', async ($, e, next) => { const { key, value } = e as { key: string; value: unknown }; if (key === 'items') items.push(value as { id: string; state: string }[]); if (key === 'deck') decks.push(value as { reqs: { id: string }[] }); return next(e) })
+        const w = treeWorld(on, { ...main, [`${folder}/pipeline-state.json`]: JSON.stringify({ ...st, ...more }) }, porcelainOf(MAIN_ENTRY))
+        expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement · .*1 in flight/)
+        expect(decks.at(-1)?.reqs.map(r => r.id)).toEqual(['REQ-sf-034'])
+        expect(items.at(-1)?.find(i => i.id === id)?.state).toBe('merged')
+      })
+    }
+    for (const gateState of ['awaiting', 'cleared']) test(`${name} at the ship gate, its marker there (gateState ${gateState}), stays in flight`, async ($, on) => {
+      const w = treeWorld(on, { ...main, [`${folder}/pipeline-state.json`]: JSON.stringify({ ...st, gateState }), [`${folder}/.awaiting-approval`]: SHIP(id) }, porcelainOf(MAIN_ENTRY))
+      expect(await rowAfterScans($, w)).toMatch(new RegExp(`${id} · ship · gate: .*2 in flight · 1 at gate`))
+    })
+  }
+
+  for (const [how, more, marker, want] of [
+    ['shipped is history: the main checkout\'s stale copy does not bring it back', { gateState: 'cleared', status: 'shipped' }, false, /REQ-sf-034 · implement · .*1 in flight$/],
+    ['approved under an older toolkit is history too', { gateState: 'cleared', prState: 'awaiting-user-action' }, false, /REQ-sf-034 · implement · .*1 in flight$/],
+    ['at the ship gate with a lagging gateState: the worktree\'s copy shows', { gateState: 'cleared' }, true, /REQ-sf-036 · ship · gate: .*1 at gate/],
+  ] as const) test(`a worktree REQ ${how}`, async ($, on) => {
+    const w = treeWorld(on, {
+      ...main,
+      'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json': JSON.stringify({ currentPhase: 1 }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify({ ...owned036, currentPhase: 5, currentPhaseGate: 'ship', ...more }),
+      ...(marker ? { [`${WT_036}/.awaiting-approval`]: SHIP('REQ-sf-036') } : {}),
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    const items: { id: string; state: string }[][] = []
+    on('state.set', async ($, e, next) => { const { key, value } = e as { key: string; value: unknown }; if (key === 'items') items.push(value as { id: string; state: string }[]); return next(e) })
+    expect(await rowAfterScans($, w)).toMatch(want)
+    expect(items.at(-1)?.filter(i => i.id === 'REQ-sf-036').map(i => i.state)).toEqual([marker ? 'gate' : 'merged']) // once, never the main copy's `flying`
   })
 })
 

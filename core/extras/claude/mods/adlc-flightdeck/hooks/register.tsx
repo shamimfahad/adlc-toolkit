@@ -24,8 +24,8 @@
 // 0.6.0 — the gate is the turn. The skill writes the marker (with its options), emits the
 // card and ends its turn; the user's next message is the answer. The pane draws the options
 // as an action bar beside the evidence and sends the chosen one as the user's own words
-// ($.prompt.submit asUser), with `[flightdeck] viewed n/m files` in plain sight at implement
-// and review. The mod answers no tool call: the AskUserQuestion branch of 0.5.0 is gone.
+// ($.prompt.submit asUser), its last line saying in plain sight what it answers: `[flightdeck] <ID> · <gate> gate ·
+// round <n> · viewed n/m files` at implement and review, `… · pane` elsewhere. The mod answers no tool call: the AskUserQuestion branch of 0.5.0 is gone.
 //
 // 0.7.0 — no pane. The engine docks a pane beside the transcript from 110 columns and its
 // placement is read-only, so the cockpit lives in the AbovePrompt band at three heights:
@@ -59,7 +59,7 @@ import { BUDGETS, checkAside, type AsideAtom } from './aside'
 import { C, glyphOf, mapSurface, type MapCtx } from './mapper'
 import {
   COMPACT_TIMEOUT_MS, DEBRIEF_LABELS, ID_SRC, MERMAID_MAX_NODES, STORY_GATES, autoCompactApplies, bandState, bar, buildReq, clip, clock, describeTool, gateNumber,
-  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, nodeCount, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
+  idOf, isActive, isGateRound, isLanded, isShipped, kindOf, markSpans, nodeCount, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
   splitFolder, tokens, typicalCost,
   type ArtOf, type Debrief, type DebriefReader, type PipelineState,
 } from './model'
@@ -70,7 +70,7 @@ import {
 import {
   age, artifactsFor, compactBrief, dateOf, filterItems, firstLine, hotFor, hotTail, notesFor, optionHead, optionsFromDecision, standardOptions, idOrder, flyingTarget,
   inFlight, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseNames, phaseOf, recordDecisionsFor, recordSectionsFor, replyFor, replyOf,
-  sectionOf, sprintMembers, stripOf, timeOf, trailerFor, ownsWorktree, worktreeRoots, type HotEvent, type Record_, type VaultPhase,
+  addressFor, addressIn, openRound, sectionOf, sprintMembers, stripOf, timeOf, trailerFor, REPLY_TRAILER, ownsWorktree, worktreeRoots, type HotEvent, type Record_, type VaultPhase,
 } from './vault'
 
 const deckA = atom({ plugin: 'adlc-flightdeck', key: 'deck' } as const, { vault: null, reqs: [], scannedAt: 0 } as FlightDeck)
@@ -314,7 +314,7 @@ async function ownerOf($: Dollar, folder: string): Promise<{ st: PipelineState; 
     const raw = JSON.parse(await $.fs.read(path)) as unknown
     if (raw && typeof raw === 'object') {
       const s = raw as PipelineState
-      st = { worktree: s.worktree, workPath: s.workPath, prState: s.prState, aborted: s.aborted, currentPhase: s.currentPhase }
+      st = { worktree: s.worktree, workPath: s.workPath, prState: s.prState, status: s.status, aborted: s.aborted, kind: s.kind, currentPhase: s.currentPhase, currentPhaseGate: s.currentPhaseGate, gateState: s.gateState }
     }
   } catch {}
   ownerCache.set(path, { mtime, st })
@@ -325,11 +325,11 @@ async function ownerOf($: Dollar, folder: string): Promise<{ st: PipelineState; 
  * BUG-001: the main vault's walk plus the REQ/BUG folders each worktree owns. A worktree also carries its branch's old
  * copies of other REQs, so a folder is taken only when its pipeline-state names that worktree; records there are never
  * taken. One copy per id: where the main vault has the same id, the worktree's replaces it only while its own state is
- * active; between worktrees, the active one, then the newer state. With no worktrees the main walk comes back as it was.
+ * active, or once it has shipped (main's copy is then stale); between worktrees, the active one, then the newer state. With no worktrees the main walk comes back as it was.
  */
 async function withWorktrees($: Dollar, main: Found[]): Promise<Found[]> {
   if (!worktrees.length) return main
-  const best = new Map<string, { f: Found; active: boolean; mtime: number }>()
+  const best = new Map<string, { f: Found; active: boolean; shipped: boolean; mtime: number }>()
   for (const root of worktrees) {
     const there: Found[] = []
     for (const shelf of ['specs', 'bugs']) await walk($, `${root}/.adlc/${shelf}`, shelf, 1, there)
@@ -338,9 +338,11 @@ async function withWorktrees($: Dollar, main: Found[]): Promise<Found[]> {
       const own = await ownerOf($, f.path)
       if (!own || !ownsWorktree(own.st, root)) continue
       const { id } = splitFolder(f.name)
-      const active = isActive(own.st) && !partsOf(f.rel).archived
+      let active = isActive(own.st)
+      if (!active && isActive(own.st, true)) { try { await $.fs.stat(`${f.path}/.awaiting-approval`); active = true } catch {} } // ship cleared, unless its marker is still there
+      active &&= !partsOf(f.rel).archived
       const have = best.get(id)
-      if (!have || (active && !have.active) || (active === have.active && own.mtime > have.mtime)) best.set(id, { f, active, mtime: own.mtime })
+      if (!have || (active && !have.active) || (active === have.active && own.mtime > have.mtime)) best.set(id, { f, active, shipped: !active && isShipped(own.st), mtime: own.mtime })
     }
   }
   if (!best.size) return main
@@ -351,8 +353,8 @@ async function withWorktrees($: Dollar, main: Found[]): Promise<Found[]> {
   for (const f of main) {
     const id = idOfFound(f)
     const wt = f.kind === 'dir' ? best.get(id) : undefined
-    if (!wt?.active) { out.push(f); continue }
-    if (!placed.has(id)) { out.push(wt.f); placed.add(id) } // the main copy (every one of it) gives way to the active worktree copy
+    if (!wt || !(wt.active || wt.shipped)) { out.push(f); continue }
+    if (!placed.has(id)) { out.push(wt.f); placed.add(id) } // the main copy (every one of it) gives way to the worktree copy, active or shipped: main's stayed where the REQ left it
   }
   for (const [id, wt] of best) if (!inMain.has(id)) out.push(wt.f)
   return out
@@ -414,9 +416,9 @@ async function scanVault($: Dollar): Promise<void> {
       try { touchedAt = (await $.fs.stat(f.path)).mtimeMs } catch {}
     }
     if (st) stateOf.set(id, st)
-    const active = !!st && isActive(st) && !archived
     let waitingSince: number | null = null
-    if (active) { try { waitingSince = (await $.fs.stat(`${f.path}/.awaiting-approval`)).mtimeMs } catch {} }
+    if (st && isActive(st, true) && !archived) { try { waitingSince = (await $.fs.stat(`${f.path}/.awaiting-approval`)).mtimeMs } catch {} }
+    const active = !!st && isActive(st, waitingSince !== null) && !archived
     if (waitingSince !== null) {
       // 1.12: the marker carries the gate's options. Read through the mtime cache, capped; a 1.11 marker yields none.
       const text = await cached($, `${f.path}/.awaiting-approval`)
@@ -822,6 +824,15 @@ async function contextPercent($: Dollar): Promise<number | null> {
   return usageSeen.percent
 }
 
+/** A reply on its way out, with its address as its last line. One built at the press has it already; a held typed approve gets it here. */
+async function addressed($: Dollar, r: FlightReq, text: string): Promise<string> {
+  if (addressIn(text)) return text
+  const st = stateOf.get(r.id)
+  const gates = st?.phases?.[String(r.phase)]?.gates // the vault's rounds win, as on the page (ctxOf)
+  const at = addressFor(r, (await read($, gateA))[r.id], st, gates?.length ? gates : (await read($, trailA))[r.id]?.[r.phaseName]?.rounds ?? [])
+  return `${text.replace(REPLY_TRAILER, '').trim()}${trailerFor(r.phase, viewedOf((await read($, gitA))[r.id], (await read($, viewedA))[r.id]), at)}`
+}
+
 /**
  * Sends a gate reply as the user's own words. One click, one reply: `pending` holds until the
  * gate moves on (see `releasePending`). The session must be idle for the turn to start; a reply sent
@@ -833,7 +844,7 @@ async function sendReply($: Dollar, r: FlightReq, text: string, options: FlightO
   await update($, pendingA, () => ({ req: r.id, at, marker: r.waitingSince ?? null, started: false }))
   await touch($, r.id)
   try {
-    await $.prompt.submit({ text, asUser: true })
+    await $.prompt.submit({ text: await addressed($, r, text), asUser: true })
     // Recorded here; the prompt.submit observer skips this plugin's own submits so it is never counted twice.
     await recordRound($, r, text, options, via).catch(() => {})
     return true
@@ -1087,7 +1098,9 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     // Focus moves only to an id this vault holds, matched whole: a lesson id (L-REQ-035-1)
     // or a stray number in a pasted log never steals it from the REQ being flown.
-    const named = idOf(e.text)
+    // A reply with an address is about the item it names, whatever other id its words hold.
+    const to = addressIn(e.text)
+    const named = to ? idOf(to.id) ?? to.id : idOf(e.text)
     const deck = await read($, deckA)
     if (named && (deck.reqs.some(r => r.id === named) || (await read($, itemsA)).some(i => i.id === named))) await touch($, named)
     // The gate is the turn: a reply to an open gate is this prompt. Record the mod's own round
@@ -1095,7 +1108,7 @@ export const register: Register = on => {
     const own = e.origin.kind === 'plugin' && e.origin.name === 'adlc-flightdeck' // sendReply records its own
     if (!e.command && !own) {
       const focus = await read($, focusA)
-      const r = deck.reqs.find(x => x.id === named && x.waiting) ?? deck.reqs.find(x => x.id === focus && x.waiting)
+      const r = deck.reqs.find(x => x.id === named && x.waiting) ?? (to ? undefined : deck.reqs.find(x => x.id === focus && x.waiting))
       if (r) {
         // A reply held for compaction is still waiting: nothing typed may overtake it. Put it back.
         if (compacting) {
@@ -1702,10 +1715,12 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   /** One row of text the engine never wraps. */
   const one = (s: unknown, color?: string) => <Text color={color} wrap="truncate-end">{s as never}</Text>
   // ----- GATE: the line first on every page; the options last (design-system principle 3) -----
+  /** Puts a reply for you to finish in the prompt box, its trailer under it and the caret at the end of its words. */
+  const fillAt = (text: string, trailer: string) => void $.prompt.fill({ text: `${text}${trailer}`, mode: 'replace', cursor: text.length }).catch(() => {})
   /**
    * The open gate's card as the render reads it (the builder lays it out, the GateCard adapter draws it), and `choose`,
    * what pressing an option does (ctx.choose). An option that takes an argument (`fix <ids>`, `revise <what>`) fills
-   * the prompt with its head for you to finish.
+   * the prompt with its head for you to finish, the address already under it.
    */
   const gateOf = (c: PhaseCtx): { card: CardView; choose: (o: FlightOption) => void } | null => {
     if (!live) return null
@@ -1713,6 +1728,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const v = viewedOf(g, marks)
     const viewedArg = v.m > 0 ? { n: v.n, m: v.m } : null
     const ask = gateAll[live.id]?.ask ?? ''
+    const to = addressFor(live, gateAll[live.id], st, c.rounds)
     const summary = [
       c.n === 4 && reviewNeeds.total ? `${reviewNeeds.total} finding${reviewNeeds.total > 1 ? 's' : ''} · ${reviewNeeds.calls} need${reviewNeeds.calls === 1 ? 's' : ''} a call` : '',
       (c.n === 3 || c.n === 4) && v.m > 0 && v.n < v.m ? `${v.m - v.n} of ${v.m} changed files not viewed` : '',
@@ -1725,10 +1741,10 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const dimAll = busy
     const choose = (o: FlightOption) => {
       if (dimAll || pending) return
-      if (o.needsArg) { void $.prompt.fill({ text: `${optionHead(o.label)} `, mode: 'replace' }).catch(() => {}); return }
+      if (o.needsArg) { fillAt(`${optionHead(o.label)} `, trailerFor(c.n, viewedArg, to)); return }
       // A held typed approve goes first: nothing pressed may overtake it.
       if (compacting) { $.ui.toast('still compacting — your held reply goes first'); return }
-      const text = replyFor(o, null, c.n, viewedArg)
+      const text = replyFor(o, null, c.n, viewedArg, to)
       void (async () => {
         if (await read($, pendingA)) return // a reply already on its way: one click, one reply
         // The toggle, or auto compact on an approve. A failed compaction never holds the reply back.
@@ -1755,7 +1771,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
         const working = !busy && lanes.some(l => l.endedAt === null && (l.req === live.id || l.req === null))
         return line('✓', C.ok, `sent${last ? ` · ${last.decision}` : ''} — round ${Math.max(rounds.length, 1)} ${working ? 'working' : 'in progress'} · ${clock(now - pending.at)}${(c.n === 3 || c.n === 4) && v.m ? ` · viewed ${v.n}/${v.m}` : ''}`)
       }
-      return line('●', C.amber, `awaiting — ${c.phase} · round ${rounds.length + 1}${live.waitingSince != null ? ` · ${clock(now - live.waitingSince)}` : ''}`)
+      return line('●', C.amber, `awaiting — ${c.phase} · round ${openRound(c.rounds)}${live.waitingSince != null ? ` · ${clock(now - live.waitingSince)}` : ''}`)
     }
     if (st_ === 'done') return line('✓', C.ok, last ? `cleared · ${last.decision} · round ${rounds.length}${last.at ? ` · ${when(last.at)}` : ''}${last.viewed ? ` · viewed ${last.viewed}` : ''}` : 'cleared')
     if (st_ === 'now') return line('○', C.link, `in progress — ${c.phase}${live ? ` · ${clock(now - live.phaseSince)}` : ''}`)
@@ -1773,15 +1789,6 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     }
   }
 
-  /** YOU SAID: the predict ask's answer from the vault trail (`c.rounds`; the mod's own store only where the vault has none). */
-  const predictText = (c: PhaseCtx): { text: string; tone?: string } => {
-    const p = roundOf(c.rounds, 'predict')
-    if (!p) return { text: 'nothing captured — the predict ask was skipped or answered elsewhere', tone: C.dim }
-    if (/^unsure\b/i.test(p)) return { text: 'couldn’t guess yet', tone: C.dim }
-    if (/^skip\b/i.test(p)) return { text: 'skipped — straight to the design', tone: C.dim }
-    return { text: p }
-  }
-
   /** Plan vs actual for the REQ: what the ship tab and the story count changed files and +/- from. */
   const changedRows = async (): Promise<PlanRow[]> => {
     const arch = folder ? await cached($, `${folder}/${kind === 'bug' ? 'investigation.md' : 'architecture.md'}`) : null
@@ -1792,7 +1799,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const md = folder && kind === 'req' ? await cached($, `${folder}/debrief.md`) : null
     return md === null ? null : { md, d: parseDebrief(md) }
   }
-  /** The ship round where /wrapup records your own summary (`--decision summary`); a skip is none. */
+  /** The ship round where an older /wrapup recorded your own summary (`--decision summary`); a skip is none. */
   const yourSummary = () => { const s = roundOf(ctxOf(5).rounds, 'summary'); return s && !/^skip\b/i.test(s) ? s : null }
 
   /** The phase's evidence as the vault and git give it; the builder lays it out (surfaces.ts) and the mapper draws it. */
@@ -1808,7 +1815,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       const approach = (sectionOf(arch ?? '', 'Approach') ?? sectionOf(arch ?? '', 'Overview') ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).map(plainMd).join(' ')
       const status: Record<string, string> = {} // a task's live status, the first the REQ lists for it
       for (const t of live?.tasks ?? []) if (!Object.hasOwn(status, t.id)) status[t.id] = t.status
-      return { n: 2, hasArch: !!arch, approach, predict: predictText(c), tasks, status, folder }
+      return { n: 2, hasArch: !!arch, approach, tasks, status, folder }
     }
     if (c.n === 3) {
       const arch = await archOf()
@@ -1898,7 +1905,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
 
     // The evidence (max only), laid out and folded to fit by the builder, then the options, last.
     const evidence = height === 'max' ? await evidenceOf(c) : null
-    const evidenceNames = ['BEHAVIOUR · ACCEPTANCE CRITERIA', 'YOU SAID · CLAUDE FOUND · TASKS', 'FILES', 'FINDINGS · ACCEPTANCE CRITERIA · PLAN VS ACTUAL',
+    const evidenceNames = ['BEHAVIOUR · ACCEPTANCE CRITERIA', 'CLAUDE FOUND · TASKS', 'FILES', 'FINDINGS · ACCEPTANCE CRITERIA · PLAN VS ACTUAL',
       'WHAT APPROVING SETS IN MOTION · DIFFSTAT'][n - 1] ?? ''
     const openRow = height === 'open' ? (
       <Box paddingLeft={2}>
@@ -1917,7 +1924,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       ? buildAside(checkAside(asideAt, { reqId: live.id, marker: asideAt.marker, markerAt: live.waitingSince ?? Number.NaN }), { reqId: live.id, width: W, terminal: isTerminal })
       : null
     const page = buildPage({
-      reqId, n, kind, line: gateLineOf(c), gate: isOpenGate, height, width: W, narrow, wideStory, storyW, foldAt, twoCols: e.props.bodyColumns >= STATUS_AT,
+      reqId, n, kind, line: gateLineOf(c), gate: isOpenGate, height, width: W, narrow, wideStory, storyW, foldAt,
       terminal: isTerminal, now, git: g, marks, budget, chromeRows: chrome + 1, topRows: top.length, storyHere, openRow: openRow !== null, sent,
       card: gate?.card ?? null,
       secs, pins, so, evidence, aside: aside?.slot ?? null,
@@ -1926,6 +1933,8 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const surface = apply(emptyState(), page.message).state.get(page.surfaceId)
     // Drawn from its own surface with `ref` alone: nothing in a note can reach choose, compose or any other press.
     const asideNodes = aside?.message ? mapSurface(apply(emptyState(), aside.message).state.get(aside.surfaceId), els, { ref, seq: { n: 0 } }, [aside.root]).nodes : []
+    // The findings reply's address; none where this page's gate is not open (its picks then only fill the box).
+    const composeTrailer = live && c.p?.state === 'gate' ? trailerFor(c.n, viewedOf(g, marks), addressFor(live, gateAll[live.id], st, c.rounds)) : ''
     const ctx: MapCtx = {
       ref, unfold, fold, seq: { n: 0 },
       openDiff: path => void openDiff($, reqId ?? '', path).catch(() => {}),
@@ -1934,11 +1943,10 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
       setPick: (id, cur) =>
         void update($, picksA, p => ({ ...p, [reqId ?? '']: { ...(p[reqId ?? ''] ?? {}), [id]: (cur === 'fix' ? 'accept' : cur === 'accept' ? 'defer' : 'fix') as 'fix' | 'accept' | 'defer' } })),
       compose: reply => {
-        if (!live || pending || busy || c.p?.state !== 'gate') { void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}); return }
-        const v = viewedOf(g, marks)
-        void sendReply($, live, `${reply}${trailerFor(c.n, v.m > 0 ? { n: v.n, m: v.m } : null)}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
+        if (!live || pending || busy || c.p?.state !== 'gate') { fillAt(reply, composeTrailer); return }
+        void sendReply($, live, `${reply}${composeTrailer}`, optionsOf(gateAll[live.id], c.card?.decision ?? null, c.myRead, c.phase).options).catch(() => {})
       },
-      composeEdit: reply => void $.prompt.fill({ text: reply, mode: 'replace' }).catch(() => {}),
+      composeEdit: reply => fillAt(reply, composeTrailer),
       choose: i => { const o = gate?.card.options[i]; if (o) gate?.choose(o) },
       toggleCompactFirst: () => void update($, layoutA, l => ({ ...l, compactFirst: !l.compactFirst })).catch(() => {}),
       // The page's own rows between the evidence (not the card's): the story's head, or its one collapsed row; the `⤢ …` row at open.

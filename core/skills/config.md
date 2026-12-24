@@ -21,7 +21,7 @@ It exists for one reason hand-editing YAML can't satisfy: some settings have a *
 
 **C. Interactive (any other free text, or a bare request to "change settings").** Present the editable groups as labeled options (ETHOS principle 6 — use the assistant's structured-question UI if it has one). When the user picks a setting, present its **allowed values as options** with the current one marked. Confirm the before→after, then apply.
 
-**D. Migrate (`migrate`, `update`, or "pick up new settings after updating the toolkit").** Add keys/blocks the toolkit has gained since this vault was created, without changing any existing value; append any `.gitattributes` lines the toolkit has gained; append the missing `.gitignore` lines (the 1.9.0 working-set patterns, `.adlc/local.yml`, and the plan-gate marker `.adlc/plan/.awaiting-approval`); record this developer's toolkit path in `.adlc/local.yml`; regenerate `knowledge/lessons.md`, `index.md`, `decisions.md` and the `.claude/rules/adlc-*.md` files; offer records for merged folders that have none; then **offer** a template refresh (mode E). See "Migrate" below. This is the supported way to refresh an existing `.adlc/` after a `git pull` of the toolkit — `/init` is one-shot and won't touch a populated vault.
+**D. Migrate (`migrate`, `update`, or "pick up new settings after updating the toolkit").** Add keys/blocks the toolkit has gained since this vault was created, without changing any existing value; append any `.gitattributes` lines the toolkit has gained; append the missing `.gitignore` lines (the 1.9.0 working-set patterns, `.adlc/local.yml`, and the plan-gate marker `.adlc/plan/.awaiting-approval`); record this developer's toolkit path in `.adlc/local.yml`; regenerate `knowledge/lessons.md`, `index.md`, `decisions.md` and the `.claude/rules/adlc-*.md` files; offer records for finished folders that have none; then **offer** a template refresh (mode E). See "Migrate" below. This is the supported way to refresh an existing `.adlc/` after a `git pull` of the toolkit — `/init` is one-shot and won't touch a populated vault.
 
 **E. Refresh templates (`templates`, `refresh-templates`, or offered at the end of `migrate`).** Update this vault's `.adlc/templates/` copies to match the toolkit's current `templates/` after an update — gated, per file, never silent. See "Template refresh" below.
 
@@ -58,6 +58,7 @@ Validate against this. Allowed values are closed sets unless noted "free text."
 | `autonomy.git` | `read-only` \| `commit` \| `commit+push` | **capped by `git.mode`** — refuse to set it higher than `git.mode` (offer to raise `git.mode` too, or set the capped value) |
 | `autonomy.sources` | `read-only` \| `write` | only consumed by `/autopilot`. **Capped by `sources.write`** — refuse to set `write` if `sources.write` is empty (offer to populate it first). External writes always stop for your explicit OK. |
 | `autonomy.escalation` | `cautious` \| `balanced` \| `aggressive` | how cautious the automatic gate-keeper is |
+| `autonomy.summary` | `true` \| `false` | default `true`. Whether the story carries `SAY IT TO YOUR LEAD`, the change in three sentences to retell, and `/wrapup` copies it into the PR draft's `### Summary`. `false` leaves it out of both. Read by every pipeline, `/proceed` included; nothing is ever asked. |
 | `autonomy.rework_cap_per_gate` | integer ≥ 0 | |
 | `autonomy.rework_budget_total` | integer ≥ 0 | |
 | `autonomy.confidence_floor` | number 0.0–1.0 | |
@@ -123,6 +124,8 @@ Durable artifacts — lessons, ADRs, concept pages — reference REQs by **ID**,
 5. **Insert surgically.** Place each addition next to its sibling keys in the same order the template uses (e.g. `workflow.edits` right after `workflow.isolation`), comments intact. Keep the file valid YAML.
 6. **Report.** List what was added (and what was already current), append one `.adlc/hot.md` line: `## [DATE] config-migrate | added: <keys/blocks>`, and remind the user that newly added blocks do nothing until they set a value (e.g. "run `/config sources.issues=github` to start seeding from GitHub").
 
+**Retired keys.** `autonomy.predict_first` and `autonomy.review_summary` set two questions the pipeline no longer asks. A config that still has them is valid and they are ignored: never flag them as an error, never copy their value to `autonomy.summary`. Say once that they do nothing now, and offer to remove the lines.
+
 If the project config is already current, say so and write nothing.
 
 7. **Reconcile `.adlc/.gitattributes` — additive, like the config keys.** The vault's live `.gitattributes` is copied once at `/init` and is *not* covered by the template refresh below (mode E diffs `$TOOLKIT_PATH/templates/` against `.adlc/templates/`; the live file sits at the vault root). So do it here: for each non-comment line in `$TOOLKIT_PATH/templates/vault/.gitattributes` whose path is absent from `.adlc/.gitattributes`, append that line (with the toolkit's comment above it). Never remove, reorder, or change an existing line — a project may have added its own. Show the additions before writing; if there are none, say so. Then log: `## [DATE] config-migrate | gitattributes: +<paths>`.
@@ -135,7 +138,7 @@ If the project config is already current, say so and write nothing.
 
 9b. **Offer the per-repo Claude extras** (Claude Code only): if `<repo>/.claude/settings.local.json` does not carry the ADLC hooks, offer `node $TOOLKIT_PATH/scripts/adlc.mjs settings --repo <repo-root>` — this repo and this developer only, never the global file. Quote its summary; mention hooks load next session.
 
-10. **Offer records for merged folders that have none.** `find .adlc/specs -maxdepth 4 -type d -name 'REQ-*'` minus those with a sibling `REQ-*.md`; for each with `pipeline-state.prState == merged` (or under `_archive/`), write the record as `/recover` step 3b does (from `requirement.md`, `verification.md`, `pipeline-state.json`, git log) with `- <date> — record back-filled by /config migrate` under `## Later`. One gated batch; show the count and three sample records first. Unmerged folders are skipped — their record is written at wrap-up.
+10. **Offer records for finished folders that have none.** `find .adlc/specs -maxdepth 4 -type d -name 'REQ-*'` minus those with a sibling `REQ-*.md`; for each that is finished (VAULT-LAYOUT → *Finished*; or under `_archive/`), write the record as `/recover` step 3b does (from `requirement.md`, `verification.md`, `pipeline-state.json`, git log) with `- <date> — record back-filled by /config migrate` under `## Later`. One gated batch; show the count and three sample records first. Unfinished folders are skipped — their record is written at wrap-up.
 
 9. **Offer template refresh.** A toolkit update usually changes the templates too (e.g. new diagram sections), and those live in `.adlc/templates/`, not `config.yml`. After the config keys are handled, offer to run the template refresh (mode E / below) as a separate, clearly-labeled gated step. The user can decline it independently of the config migration.
 
@@ -187,14 +190,14 @@ After writing config, refresh anything that mirrors a setting:
 - **`context/conventions-paths.md` → `.claude/rules/adlc-*.md`.** Regenerate on `migrate` (mode D) and on `rules` (mode H): `node $TOOLKIT_PATH/scripts/adlc.mjs rules --vault .adlc`. `--check` exits 1 when a rule is stale or its section is gone.
 - **`knowledge/lessons/*` → `knowledge/lessons.md`; records + ADR headers + knowledge pages → `index.md`, `decisions.md`.** Not derived from a setting but from vault files, and they belong here because they are the things that must be regenerated rather than edited. Rebuild on `migrate` (mode D) and on request (`/config lessons`, `/config index`, or `ledger` as the legacy alias for both): `node $TOOLKIT_PATH/scripts/adlc.mjs lessons --vault .adlc` and `node $TOOLKIT_PATH/scripts/adlc.mjs index --vault .adlc`. Whole-file rewrites from header lines only; `lessons.md` carries `merge=union` and a rewrite is what clears a duplicated line. Never a partial edit, never by hand — the Claude adapter refuses the write. `--check` on either exits 1 when the file on disk is stale, which is what `/analyze` uses.
 
-No other setting currently has a derived file — `workflow.isolation`, `workflow.edits`, the `sources.*` block, and the `autonomy.*` dials are all read from `config.yml` at runtime (by `/implement`, the seed/write-back steps, and `/autopilot` respectively). If a future setting gains a derived file, extend this section.
+No other setting currently has a derived file — `workflow.isolation`, `workflow.edits`, the `sources.*` block, and the `autonomy.*` dials are all read from `config.yml` at runtime (by `/implement`, the seed/write-back steps, and `/autopilot` respectively; `autonomy.summary` by `/debrief` and `/wrapup`). If a future setting gains a derived file, extend this section.
 
 ## After applying
 
 1. Echo a concise summary: each `key: old → new`, plus any derived file re-synced.
 2. Append one line to `.adlc/hot.md`: `## [DATE] config | <key>=<value>[, …]`.
 3. If `git.mode` changed to `commit` or `commit+push`, remind the user of the invariants that still hold (feature branch only; never a `protect:` branch, force-push, history rewrite, branch delete, PR create/merge, or `--no-verify`).
-4. If you changed settings that only `/autopilot` reads (`autonomy.*`), note they take effect on the next `/autopilot` run.
+4. If you changed settings that only `/autopilot` reads (`autonomy.*`, except `summary`, which the next story follows in any pipeline), note they take effect on the next `/autopilot` run.
 
 ## Constraints
 

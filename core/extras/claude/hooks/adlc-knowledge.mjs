@@ -252,12 +252,15 @@ function sessionStartCompact(ev, vault) {
       else if (n.name === 'pipeline-state.json') {
         try {
           const s = JSON.parse(readFileSync(p, 'utf8'));
-          if (s.prState === 'merged' || s.status === 'cancelled') continue;
+          const marker = join(dirname(p), '.awaiting-approval');
+          const waiting = existsSync(marker);
+          // finished: the trail hook's isFinished — shipped, or an older item's reported merge or cleared ship gate
+          if (s.status === 'shipped' || s.prState === 'merged' || s.status === 'cancelled' ||
+            (!waiting && s.gateState === 'cleared' && (s.currentPhase ?? 0) >= (s.kind === 'task' ? 3 : 5) && (s.currentPhaseGate ?? 'ship') === 'ship')) continue;
           const m = statSync(p).mtimeMs;
           const item = { m, dir: norm(relative(vault, dirname(p))), phase: s.currentPhase, gate: s.gateState, branch: s.branch, kind: s.kind };
           if (!active || m > active.m) active = item;
-          const marker = join(dirname(p), '.awaiting-approval');
-          if (existsSync(marker)) { const g = statSync(marker).mtimeMs; if (!atGate || g > atGate.g) atGate = { ...item, g }; }
+          if (waiting) { const g = statSync(marker).mtimeMs; if (!atGate || g > atGate.g) atGate = { ...item, g }; }
         } catch {}
       }
     }

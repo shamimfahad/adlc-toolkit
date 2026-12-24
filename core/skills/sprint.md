@@ -146,7 +146,7 @@ Once runners are launched, your job is to **monitor and present**, not to drive.
 Every 60 seconds (or on user nudge), poll each REQ's `pipeline-state.json`:
 
 - `gateState == "awaiting"` → route by gate mode: `manual` — the gate joins the queue; `assisted`/`auto` — adjudicate first (see "Gate adjudication"), then queue it with the recommendation (assisted) or clear/queue per the verdict (auto)
-- `terminal == "merged"` → REQ is done, remove from active list
+- `status == "shipped"` → that REQ's run is over, remove it from the active list (an older runner wrote `terminal == "merged"`: the same)
 - `terminal == "blocked"` → REQ is blocked, surface to user
 - `terminal == "failed"` → REQ failed, surface to user
 
@@ -162,7 +162,7 @@ SPRINT GATE QUEUE · SPRINT-...
 3 REQs in flight. 2 gates awaiting your decision:
 
   1. REQ-101-add-export-button
-     Phase: architect (gate)
+     Gate: architect · round 1
      Options: approve (recommended) · approve, reject ADR-014 · revise · abort
      Files affected: 6
      ADR proposed: yes (ADR-014)
@@ -170,7 +170,7 @@ SPRINT GATE QUEUE · SPRINT-...
      Worktree: <path>
 
   2. REQ-103-fix-cookie-domain
-     Phase: implement (gate)
+     Gate: implement · round 2
      Options: approve (recommended) · revise · abort
      Tasks complete: 4/4
      Tests pass: ✓
@@ -192,18 +192,27 @@ Reply with one of:
   pause <N>         — pause REQ N (don't clear, don't revise — leave for later)
   abort <N>         — abort REQ N (with confirmation)
   status            — refresh the queue
+
+Answering from the cockpit? No <N> needed — the reply says which gate it is for.
 ```
+
+Show every entry's full id, gate and round, so a typed `<N>` and a cockpit reply's address can both be checked against it. The round is GATE-PROTOCOL's (*The address*): one more than the gate rounds already answered at that gate.
 
 ### Clearing gates
 
-When the user clears gate N for REQ-X:
+**Which gate a reply answers.** Read the reply's last line first. A cockpit trailer with an address (GATE-PROTOCOL → *The address*) names the item, the gate and the round, so the reply needs no `<N>`:
 
-1. Find REQ-X's `.awaiting-approval` file.
-2. Update REQ-X's `pipeline-state.json`: `gateState: "cleared"`, append to `hot.md`.
-3. Delete `.awaiting-approval`.
-4. The pipeline-runner for REQ-X picks up where it left off (it polls for the marker; alternatively, dispatch a continuation message).
-5. The runner advances to its next phase.
-6. After the runner completes the next phase, it pauses at its next gate and the cycle repeats.
+- **Addressed.** Route it to the named REQ's waiting gate and read the option as that phase's skill would — `approve`, `approve, reject ADR-NNN`, `fix all`, `fix <ids>`, `revise <what>`, `abort`. It answers that one gate, wherever it stands in the queue. If the named REQ has no waiting gate, or waits at another gate, or the address is an older round than the one its marker waits on, apply nothing and record nothing: re-render the queue and say which (*"that reply was for REQ-103 · implement · round 1; REQ-103 is now at round 2"*).
+- **Typed.** `<N>` picks the entry, as in the list above. With no `<N>` and no address it is clear only when one gate is waiting; otherwise ask which.
+
+Then, for the gate it answers — REQ-X:
+
+1. **Record the answer first**, in the vault that holds REQ-X's folder (its worktree's `.adlc` when the folder lives there): `node $TOOLKIT_PATH/scripts/adlc.mjs trail gate --vault <that vault> --req <REQ_PATH> --decision <option> --note "<the reply, verbatim>"`. If it prints `reply addressed to …` and exits 1, you picked the wrong REQ: apply nothing and re-read the address.
+2. **At the ship gate, `approve` ends that REQ's run** — skip steps 3 to 6. Send the runner the approval: it runs `/wrapup` → *Gate clearance* → `approve` in its worktree, whole and once (the record, `status: "shipped"`, the `req-shipped` line, the vault commit where `git.mode` allows it, the marker), and emits `shipped`. Tell it the answer is already recorded (step 1). If the runner is gone, dispatch a new `pipeline-runner` for that REQ with the launch prompt from *Setup* step 2, its task paragraph replaced by `Resume: ship approved, answer recorded — run the approve branch in the existing worktree, emit "shipped", stop.` Never run the branch yourself: it commits, and you run no git writes. When `shipped` comes back, set the REQ's row in the sprint registry to `"status": "shipped"`.
+3. At any other gate, update REQ-X's `pipeline-state.json`: `gateState: "cleared"`, append to `hot.md`.
+4. Delete `.awaiting-approval`.
+5. The pipeline-runner for REQ-X picks up where it left off (it polls for the marker; alternatively, dispatch a continuation message) and advances to its next phase.
+6. After the runner completes that phase, it pauses at its next gate and the cycle repeats.
 
 If a gate response requires revisions (`revise`, `fix`), the runner applies them, rewrites the marker with the new options and counts, and re-emits the gate prompt for the same phase; before that gate returns to the queue, its story is rewritten — by you at gates 1–4, as above; by the runner's `/wrapup` revise branch at ship.
 
@@ -219,11 +228,11 @@ If two runners' implementations touch the same file:
 
 #### Merge order
 
-When all REQs reach `gate-blocked:ship`:
+When every REQ is at its ship gate or past it:
 
-1. Surface the merge order: the order in which the user should run each REQ's `merge-checklist.md`.
+1. Surface the merge order: the order in which the user should run each REQ's `merge-checklist.md`, once its ship gate is approved. The PRs and their merges are outside the sprint; nothing here waits for them.
 2. Default order: by REQ-ID (oldest first) unless `config.yml.merge_order` specifies otherwise.
-3. Suggest rebasing each later REQ on top of the earlier ones' merged base before running its merge checklist.
+3. Suggest rebasing each later REQ on top of the earlier ones' merged base before merging it.
 
 ### Failures and blockers
 
@@ -241,17 +250,17 @@ The user can:
 
 ## Cleanup
 
-When all REQs reach `merged` (or are aborted):
+When every REQ is `shipped` (or aborted) — the sprint does not wait for any PR:
 
 1. Update the sprint registry: `endedAt`, `status: "complete"`, final stats per REQ.
-2. Append to `hot.md`: `## [DATE] sprint-complete | SPRINT-... | <merged-count> merged, <aborted-count> aborted`.
-3. Update `now.md` to remove the active sprint and any active REQs that landed.
+2. Append to `hot.md`: `## [DATE] sprint-complete | SPRINT-... | <shipped-count> shipped, <aborted-count> aborted`.
+3. Update `now.md` to remove the active sprint and any of its REQs still listed.
 4. Surface a summary in chat:
    ```
    Sprint complete — SPRINT-...
 
    Duration: <time>
-   Merged: <list>
+   Shipped: <list> (PRs to open or merge, in the order above)
    Aborted: <list>
    Lessons captured: <count>
    Gotchas captured: <count>
@@ -262,7 +271,7 @@ When all REQs reach `merged` (or are aborted):
 
 - **The orchestrator itself runs no git writes.** Worktree creation and any commits/pushes happen inside the pipeline-runner agents, governed by `git.mode` (`.adlc/config.yml`, default `manual` — drafts only). Merges always happen via the user running each REQ's `merge-checklist.md`. The orchestrator's job is monitoring and queueing, not git.
 - **Worktree mode is forced.** `/sprint` ignores `config.yml.workflow.isolation` and always runs each REQ in an isolated worktree — parallelism cannot share a checkout. Each pipeline-runner records `isolation: "worktree"` in its REQ's `pipeline-state.json`.
-- **Runners never ask the predict-first or review-summary questions** (`autonomy.predict_first`, `autonomy.review_summary`, 1.11), nor the story's reader question: a `pipeline-runner` has no one to ask. The cockpit shows those sections only for REQs that ran under `/proceed`. Runners write no story at gates 1–4 — you write those for the gates a person decides (*Gate adjudication*) — but a runner's `/wrapup` always writes the ship story (7c).
+- **Runners never ask the story's reader question**: a `pipeline-runner` has no one to ask. Runners write no story at gates 1–4 — you write those for the gates a person decides (*Gate adjudication*) — but a runner's `/wrapup` always writes the ship story (7c).
 - **You never collapse multiple gates into one human approval.** "approve all" is not a valid command in any mode. In `manual` and `assisted`, each gate is the user's discrete decision; in `auto`, each gate is individually adjudicated and logged. If queue volume is the pain, the answer is the `autonomy.gates` dial, not a bigger rubber stamp.
 - **You route verdicts; you don't render them.** The fast path is deterministic; everything ambiguous goes to the decision-maker as a real sub-agent. Never approve a slow-path gate from your own judgment, and never run the decision-maker inline.
 - **You never override a runner.** If a pipeline-runner reports a phase complete with a finding the user should see, you surface it — you don't paper over it to keep the sprint moving.

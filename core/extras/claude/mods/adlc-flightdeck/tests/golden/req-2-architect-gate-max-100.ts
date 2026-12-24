@@ -425,29 +425,6 @@ export default {
         {
          "type": "Button",
          "props": {
-          "key": "fold-you-said",
-          "label": "YOU SAID  nothing captured — the predict ask was skipped or answered elsewhere ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["YOU SAID"]},
-            {
-             "type": "Text",
-             "props": {"color":"subtle"},
-             "children": ["  ","nothing captured — the predict ask was skipped or answered elsewhere"," ›"]
-            }
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
           "key": "fold-claude-found",
           "label": "CLAUDE FOUND  A policy object, injected. `mermaid graph LR A[Gateway] --> B[RetryPolicy] ›",
           "plain": true

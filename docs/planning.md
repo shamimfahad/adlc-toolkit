@@ -54,7 +54,7 @@ There are up to three gates: the run plan, the item list (before one draft is wr
 
 `/task pl-012`, `/proceed pl-012` and `/autopilot pl-012` work the same way. Starting an item **promotes** its draft: it gets a real REQ ID under your vault's scheme, the draft becomes its `requirement.md`, and the spec gate opens on that text. Once you approve and the REQ's branch exists, the approved spec is written back over the draft on that branch, marked `promoted`; after the merge, the plan folder shows the approved text. Commit the plan before starting any item: an uncommitted draft cannot be promoted. The rule is `promote(draft)` in [`core/VAULT-LAYOUT.md`](../core/VAULT-LAYOUT.md).
 
-Drafts live in `plan/`, not `specs/`, because in `specs/` a REQ folder is local to one developer and means "in flight", and a `REQ-*.md` file means "merged". A planned item is neither.
+Drafts live in `plan/`, not `specs/`, because in `specs/` a REQ folder is local to one developer and means "in flight", and a `REQ-*.md` file means "finished". A planned item is neither.
 
 ## No owners
 

@@ -2,7 +2,10 @@
 //
 // Each cell below mounts the AbovePrompt band with fixed state and compares `drawn()` with its golden under
 // tests/golden/. The goldens were captured once from the untouched 0.11.0 `hooks/` (REQ-004 TASK-001) and are
-// never regenerated after that: a golden diff is a finding, not a refresh. `drawn()` carries no handlers, so
+// not regenerated after that: a golden diff is a finding, not a refresh. One exception, a change on purpose:
+// dropping YOU SAID (0.12.2) changes seven cells (req-2-*, bug-2-plan-gate-max-120). Part of that change is
+// capturing them again with `CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. The ship markers below keep
+// `merged`, as an older toolkit wrote them: the options drawn are the marker's. `drawn()` carries no handlers, so
 // presses are proven by press tests, not here.
 //
 // Capture: `node tests/golden/capture.mjs` (from the mod folder) runs this file in a temp copy with CAPTURE on and

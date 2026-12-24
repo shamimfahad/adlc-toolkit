@@ -108,7 +108,7 @@ Before each module, read `$TOOLKIT_PATH/core/skills/roadmap/<module>.md` (or its
 An item is **ready** when all of these hold:
 
 - its draft's `Status` is `planned` (a `promoted` draft is already someone's), **and** no active REQ folder on this machine (VAULT-LAYOUT → `enumerate(active)`) has `"plan": "pl-NNN"` for it in its `pipeline-state.json` — the write-back lives on the REQ's branch, so from the base checkout a started item can still read `planned`;
-- every item in its `Depends on` is merged — a record exists for its REQ — or is a seam whose interface is published (the seam's draft says where);
+- every item in its `Depends on` is merged — its REQ's record is on the base branch; a record on your own branch alone only says the run shipped, and its PR may still be open or closed — or is a seam whose interface is published (the seam's draft says where);
 - each external gate is delivered, or its mitigation is something that exists now;
 - no item that is in flight shares an entry in `Touches`.
 

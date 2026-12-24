@@ -185,16 +185,21 @@ function parseRecord(file, vault) {
   const id = m ? m[1] : basename(file).replace(/\.md$/, '').replace(WORK_FOLDER, '$1');
   return {
     id, title: m ? m[2].trim() : basename(file, '.md'),
-    status: row(lines, 'Status').split(/\s*\\?\|\s*/)[0] || 'merged',
+    status: row(lines, 'Status').split(/\s*\\?\|\s*/)[0] || 'shipped',
     kind: row(lines, 'Path kind').split(/\s*\\?\|\s*/)[0] || '',
-    merged: (row(lines, 'Opened → merged').match(/→\s*(\S+)/) || [])[1] || '',
+    // `Opened → shipped`; a record written before the run ended at ship says `Opened → merged`
+    shipped: ((row(lines, 'Opened → shipped') || row(lines, 'Opened → merged')).match(/→\s*(\S+)/) || [])[1] || '',
     path: norm(relative(vault, file)),
   };
 }
 function readState(folder) {
   try {
     const s = JSON.parse(readFileSync(join(folder, 'pipeline-state.json'), 'utf8'));
-    return s.prState === 'merged' ? 'merged' : s.status === 'cancelled' ? 'cancelled' : `in flight — phase ${s.currentPhase ?? '?'}${s.gateState ? ` (${s.gateState})` : ''}`;
+    // finished: the trail hook's isFinished — shipped, or an older item's reported merge or cleared ship gate
+    const atGate = existsSync(join(folder, '.awaiting-approval'));
+    const shipped = s.status === 'shipped' ||
+      (!atGate && s.gateState === 'cleared' && (s.currentPhase ?? 0) >= (s.kind === 'task' ? 3 : 5) && (s.currentPhaseGate ?? 'ship') === 'ship');
+    return s.prState === 'merged' ? 'merged' : s.status === 'cancelled' ? 'cancelled' : shipped ? 'shipped' : `in flight — phase ${s.currentPhase ?? '?'}${s.gateState ? ` (${s.gateState})` : ''}`;
   } catch { return 'in flight'; }
 }
 function folderTitle(folder) {
@@ -216,7 +221,7 @@ function collectWork(vault, tree, prefix) {
       const p = join(dir, e.name);
       if (new RegExp(`^${prefix}-`).test(e.name)) {
         const id = (e.name.match(WORK_FOLDER) || e.name.match(new RegExp(`^(${WORK_ID_SRC})$`)) || [])[1] || e.name;
-        if (!have.has(id)) folders.push({ id, title: folderTitle(p), status: readState(p), kind: '', merged: '', path: norm(relative(vault, p)) + '/' });
+        if (!have.has(id)) folders.push({ id, title: folderTitle(p), status: readState(p), kind: '', shipped: '', path: norm(relative(vault, p)) + '/' });
       } else w(p, depth + 1);
     }
   })(root, 0);
@@ -272,11 +277,11 @@ function genIndex(vault, report) {
   o.push('');
   o.push('`Path` is vault-relative: a **record** (`…/REQ-042-slug.md`, the one committed file per finished item) or an in-flight folder (`…/REQ-042-slug/`). Lessons: [[knowledge/lessons]] · Gotchas: [[knowledge/gotchas]] · Activity: [[hot]].');
   o.push('');
-  o.push('| ID | Title | Status | Kind | Merged | Path |');
+  o.push('| ID | Title | Status | Kind | Shipped | Path |');
   o.push('|---|---|---|---|---|---|');
   const all = [...reqs, ...bugs];
   if (!all.length) o.push('| _(empty)_ | | | | | |');
-  for (const w of all) o.push(`| ${w.id} | ${link(w.path.replace(/\/$/, ''), w.title)} | ${w.status} | ${w.kind || '—'} | ${w.merged || '—'} | \`${w.path}\` |`);
+  for (const w of all) o.push(`| ${w.id} | ${link(w.path.replace(/\/$/, ''), w.title)} | ${w.status} | ${w.kind || '—'} | ${w.shipped || '—'} | \`${w.path}\` |`);
   o.push('');
   o.push('## ADRs');
   o.push('');

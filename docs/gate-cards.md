@@ -8,7 +8,9 @@ A gate card is not a report. It's built to answer three questions at a glance, i
 
 1. **What's done?** — the artifacts this phase produced (FYI).
 2. **What needs *you*?** — the decision-bearing items: a proposed decision record (ADR), a stress-test finding that held up, an open question. If nothing, it says so.
-3. **What's the decision?** — the last line, and the only thing you must act on. The card ends your assistant's turn; you answer by replying — or, with the flightdeck mod, by picking the option in the cockpit beside the evidence.
+3. **What's the decision?** — the last line, and the only thing you must act on. The card ends your assistant's turn; you answer by replying — or, with the flightdeck mod, by picking the option in the cockpit beside the evidence. A cockpit reply carries its address (the item, the gate and the round), so with several items in flight, as in a sprint, it answers that gate and no other.
+
+The last gate, ship, offers `approve`, `revise` and `abort`. Its `approve` ends the run: you open the PR, and merging or closing it decides whether the work goes in.
 
 Every card also carries a one-line **recommendation** (`MY READ`) — the option the pipeline would pick and why — so a clean gate is one keystroke and a risky one is obvious.
 

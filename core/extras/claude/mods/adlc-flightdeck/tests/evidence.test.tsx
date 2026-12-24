@@ -127,7 +127,7 @@ describe('readers the flightdeck pages lean on', () => {
     expect(review.map(o => o.label)).toEqual(['fix all', 'fix <ids|all-major>', 'approve', 'revise <what>', 'abort'])
     expect(review.find(o => o.recommended)?.label).toBe('fix all')
     expect(standardOptions('spec', '').map(o => o.label)).toEqual(['approve', 'revise <what>', 'abort'])
-    expect(standardOptions('ship', '').some(o => o.label === 'merged')).toBe(true)
+    expect(standardOptions('ship', '').map(o => o.label)).toEqual(['approve', 'revise <what>', 'abort']) // 0.12.2: the run ends at approve, no `merged`
   })
 
   test('the current phase listed as completed while its marker is open is still the gate', () => {
@@ -356,7 +356,8 @@ describe('evidence pages', () => {
     expect(await ui.find({ type: 'Text', text: /^DIFFSTAT$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /2 files · \+13 −3/ })).toBeDefined()
     expect(await ui.find({ key: 'bar-src/pay/startup.cs' })).toBeDefined()
-    expect(await ui.find({ key: 'opt-merged' })).toBeDefined()
+    for (const k of ['opt-approve', 'opt-revise', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
+    expect(await ui.find({ key: 'opt-merged' })).toBeUndefined()
     await ui.unmount()
   })
 

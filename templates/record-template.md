@@ -1,12 +1,12 @@
 # {{REQ_ID}} — {{TITLE}}
 
-> **File:** `<REQ_PATH>.md` — the folder note beside `<REQ_PATH>/` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; partitioned vaults keep the same tail). Written once by `/wrapup` step 3b (or `/task` wrapup-lite, `/bugfix` Phase 5). **Budget 8KB** — the budget hook refuses more; when near it, trim `## Design as built` to its diagram and table first, then `## Story`. Edited afterwards only by `/wrapup` step 7c (`## Goal`, `## Story`), the ship gate's `approve` (the phase-5 `## Trail` line), `merged` (Status and date), and the append-only `## Later` section. Links out are by ID; nothing links into the working set, which is local and may be gone.
+> **File:** `<REQ_PATH>.md` — the folder note beside `<REQ_PATH>/` (`specs/REQ-042-slug.md` next to `specs/REQ-042-slug/`; partitioned vaults keep the same tail). Written once by `/wrapup` step 3b (or `/task` wrapup-lite, `/bugfix` Phase 5). **Budget 8KB** — the budget hook refuses more; when near it, trim `## Design as built` to its diagram and table first, then `## Story`. Edited afterwards only by `/wrapup` step 7c (`## Goal`, `## Story`), the ship gate's `approve` (the phase-5 `## Trail` line, Status and date: `at the ship gate` becomes `shipped`, which says the run is over, not that the PR was merged), and the append-only `## Later` section. Links out are by ID; nothing links into the working set, which is local and may be gone.
 
 | Field | Value |
 |---|---|
-| Status | merged \| ready-to-merge \| cancelled |
+| Status | shipped \| at the ship gate \| cancelled |
 | Path kind | /proceed \| /task \| /bugfix \| /sprint |
-| Opened → merged | {{OPENED}} → {{MERGED}} |
+| Opened → shipped | {{OPENED}} → {{SHIPPED}} |
 | Branch · PR | `{{BRANCH}}` · {{PR_LINK}} |
 | Commits | `{{FIRST_SHA}}..{{LAST_SHA}}` ({{N}} commits, +{{ADDED}}/−{{REMOVED}} lines) |
 | Review rounds | {{ROUNDS}} |
@@ -56,6 +56,8 @@ flowchart LR
 
 From the ship story (`debrief.md`, `/wrapup` step 7c), so the account of the work reaches the repo when the working set is gone. `/task` and `/bugfix` records leave this section out.
 
+_(The first paragraph is left out when `config.yml.autonomy.summary` is `false`.)_
+
 **Say it to your lead.** "I made payment calls retry with backoff, so a network blip no longer fails checkout. It's one policy in the gateway, and every attempt carries a key, so a retry can't charge twice. The tests and four reviewers passed it; the one thing to watch is that the retry cap sits in config."
 
 **What to watch.** The retry cap lives in config, so it can be raised without a code review (`appsettings.json:22`). M1, the second copy of the backoff helper, was accepted; it goes away with the queue rewrite.
@@ -93,13 +95,13 @@ Open items that outlive the REQ. Each names an owner or "unassigned".
 
 ## Trail
 
-What the pipeline recorded while it ran (`pipeline-state.phases`, 1.10). One line per phase — phases 1–4 at step 3b, the ship line added at the ship gate's `approve` — then the findings decisions. Asks are never rounds: the `predict` (what you expected before the design), `summary` (your own account at ship) and `debrief` (who the story is for) rounds go in their own `asks:` clause on the line of the phase they were recorded in, each note quoted in full (`"skip"` when skipped, `"unsure"` when you couldn't guess yet). Nothing here links into the working set.
+What the pipeline recorded while it ran (`pipeline-state.phases`, 1.10). One line per phase — phases 1–4 at step 3b, the ship line added at the ship gate's `approve` — then the findings decisions. An ask is never a round: `debrief` (who the story is for) goes in its own `asks:` clause on the line of the phase it was recorded in, its note quoted in full (`"skip"` when skipped). Nothing here links into the working set.
 
 - 1 spec · 1 round (approve · via pane) · 1 agent · 6m
-- 2 architect · 1 round (approve · via pane) · asks: predict "retry.ts and the gateway, as middleware" · 2 agents · 9m
+- 2 architect · 1 round (approve · via pane) · 2 agents · 9m
 - 3 implement · 2 rounds (revise · typed → approve · viewed 4/7 · via pane) · 6 agents · 14m — "keep the 3-retry default but make it config"
 - 4 review · 1 round (fix-all · typed · 1 compaction) · 4 agents · 22m
-- 5 ship · 1 round (approve · via pane) · asks: summary "I made retries back off; checked the retry tests" · debrief "lead · why retry in the gateway" · 3 agents · 11m
+- 5 ship · 1 round (approve · via pane) · asks: debrief "lead · why retry in the gateway" · 3 agents · 11m
 
 | ID | Severity | Decision | Reason |
 |---|---|---|---|

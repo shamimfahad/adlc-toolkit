@@ -108,10 +108,10 @@ Work records get one folder each under `specs/` (and `bugs/`). On a long-running
 
 ```mermaid
 flowchart LR
-    spec([spec]) --> g1{{"⛩"}} --> arch([architect]) --> g2{{"⛩"}} --> impl([implement]) --> g3{{"⛩"}} --> rev([review]) --> g4{{"⛩"}} --> wrap([wrapup]) --> g5{{"⛩ merge"}}
+    spec([spec]) --> g1{{"⛩"}} --> arch([architect]) --> g2{{"⛩"}} --> impl([implement]) --> g3{{"⛩"}} --> rev([review]) --> g4{{"⛩"}} --> wrap([wrapup]) --> g5{{"⛩ ship"}}
 ```
 
-Every `⛩` is a **human gate**: the pipeline stops, presents a [gate card](docs/gate-cards.md) with the decision and its evidence, and waits. Each gate also drops a `.awaiting-approval` file marker, so you can walk away and resume across sessions.
+Every `⛩` is a **human gate**: the pipeline stops, presents a [gate card](docs/gate-cards.md) with the decision and its evidence, and waits. Each gate also drops a `.awaiting-approval` file marker, so you can walk away and resume across sessions. The run ends at the ship gate's `approve`: the vault is final, you open the PR, and merging or closing it decides whether the work goes in.
 
 Run phases one at a time, or chain them with `proceed` (gates between each), `autopilot` (a decision-maker agent adjudicates the inner gates, one final human review at the end), or `sprint` (parallel multi-REQ, each runner pausing at its gates). Bugs take the slimmer `bugfix` pipeline; small changes take `task`, which triages itself and escalates to the full pipeline when the change turns out bigger than claimed.
 

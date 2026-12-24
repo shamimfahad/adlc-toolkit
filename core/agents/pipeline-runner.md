@@ -48,6 +48,8 @@ Execute in order. Update `pipeline-state.json` after each phase. Pause for the u
 
 ### Phase 0 — Setup
 
+**Resuming at ship?** A launch prompt with the line `Resume: ship approved …` means an earlier runner finished every phase, the ship gate was approved, and that runner is gone. Skip the rest of Phase 0 and Phases 1–5: create no worktree and initialize nothing. Take the worktree from the launch prompt, check it is there, and read `pipeline-state.json` in it. If it is waiting at `ship`, do what *The ship gate's `approve` ends the run* says (Phase 5), skipping any part already on disk. If it says `status: "shipped"`, only check that the vault commit was made where `git.mode` allows it. Either way emit `shipped` and stop. If the worktree is missing or the state is at another gate, emit `blocked` and say which.
+
 - Read the launch prompt to learn: REQ ID, repo path, worktree path.
 - Resolve the REQ folder per VAULT-LAYOUT's `resolve` rule (`$TOOLKIT_PATH/core/VAULT-LAYOUT.md`) — `find .adlc/specs -maxdepth 4 -type d -name 'REQ-NNN-*'`, which covers flat, bucketed, and archived shapes in one pass. Two hits: a real collision — emit terminal claim `blocked`, never take the first. No hit: the folder doesn't exist yet, so mint it at the shape `config.yml` → `layout.partition` dictates (see VAULT-LAYOUT, "The shapes"). The hit minus the leading `.adlc/` is `<REQ_PATH>`, fixed for the whole run; every REQ path below reads `.adlc/<REQ_PATH>/…`.
 - Create the worktree: `git -C <repo-path> worktree add <worktree-path> -b <branch-name>`.
@@ -128,12 +130,12 @@ When the user clears the verify gate, proceed.
 - Draft `pr-draft.md` from the changes and the spec.
 - Draft `merge-checklist.md` with the git/gh commands the user runs.
 - Process the candidates file: read `lesson-candidates.md`, check each candidate against existing lessons on this branch and on `origin/<base-branch>` (`git -C <workPath> ls-tree --name-only origin/<base-branch>:<vaultDir>/knowledge/lessons/` — always with `-C <workPath>`; skip and say so if the ref is missing), issue exactly one verdict per candidate (`promote` → write lesson, `demote-to-gotcha` → write gotcha entry, `discard` with one-line reason), and append verdicts to a `## Candidate verdicts` table at the bottom of the candidates file. Mirrors `/wrapup`'s "Process candidates" step.
-- Update vault: write lesson stubs as `LESSON-<REQ_ID>-<n>-<slug>.md` (the table only, per the lesson template; `Detectable` column in the verdict table; ID scan per `core/VAULT-LAYOUT.md` → `mint(lesson)`, never a vault-wide count), append gotchas, append to `hot.md`, update or create concept/component pages, **write the record** `.adlc/<REQ_PATH>.md` as `/wrapup` step 3b, then run `node $TOOLKIT_PATH/scripts/adlc.mjs lessons --vault .adlc` and `… index --vault .adlc` — never edit `lessons.md` or `index.md` by hand.
+- Update vault: write lesson stubs as `LESSON-<REQ_ID>-<n>-<slug>.md` (the table only, per the lesson template; `Detectable` column in the verdict table; ID scan per `core/VAULT-LAYOUT.md` → `mint(lesson)`, never a vault-wide count), append gotchas, append to `hot.md`, update or create concept/component pages, **write the record** `.adlc/<REQ_PATH>.md` as `/wrapup` step 3b and the ship story as step 7c (no ask put; `autonomy.summary` decides whether it carries `SAY IT TO YOUR LEAD`), then run `node $TOOLKIT_PATH/scripts/adlc.mjs lessons --vault .adlc` and `… index --vault .adlc` — never edit `lessons.md` or `index.md` by hand.
 - Update state: mark phase complete.
 
 **Gate.** Emit terminal claim `gate-blocked:ship`.
 
-The user runs the commit and merge. After the user reports merge complete, you may emit terminal claim `merged`.
+**The ship gate's `approve` ends the run.** When it reaches you, the orchestrator has already recorded the answer in the trail, so do not record it again. Do `/wrapup` → *Gate clearance* → `approve`, whole and once (`$TOOLKIT_PATH/core/skills/wrapup.md`): the record's ship line, `Status` and date; `status: "shipped"` and `shippedAt` in `pipeline-state.json`; the `req-shipped` line in `hot.md`; `now.md`; the index; the marker; the vault commit where `git.mode` allows it. Then emit terminal claim `shipped`. The user opens the PR; whether it is merged is outside the run, and you never wait for it, look it up or record it.
 
 ## Gate protocol
 
@@ -156,12 +158,12 @@ At every gate:
      - .adlc/<REQ_PATH>/<the artifacts this phase produced>
    ```
 
-   The options are that phase skill's own (`core/skills/<spec|architect|implement|review|wrapup>.md` → its marker step), `label — consequence`, in the same words: `fix all` and `fix <ids|all-major>` at verify whenever an actionable finding exists; `approve` and `approve, reject ADR-NNN` at architect when you proposed an ADR; `merged` at ship. `Recommended:` is your own read. Rewrite the whole marker when a `revise` or `fix` brings the gate back.
+   The options are that phase skill's own (`core/skills/<spec|architect|implement|review|wrapup>.md` → its marker step), `label — consequence`, in the same words: `fix all` and `fix <ids|all-major>` at verify whenever an actionable finding exists; `approve` and `approve, reject ADR-NNN` at architect when you proposed an ADR; `approve`, `revise <what>` and `abort` at ship. `Recommended:` is your own read. Rewrite the whole marker when a `revise` or `fix` brings the gate back.
 2. Update `pipeline-state.json` with `gateState: awaiting`, `currentPhaseGate: <phase>` (the marker's `Phase:`).
 3. Emit a terminal claim (see "Terminal state contract" below).
-4. **Stop executing**. Do not proceed to the next phase until the marker file is deleted (the user's approval signal) or the orchestrator sends an explicit "approved" message.
+4. **Stop executing**. Do not proceed to the next phase until the marker file is deleted (the user's approval signal) or the orchestrator sends an explicit "approved" message. If a reply reaches you with a cockpit address on its last line (GATE-PROTOCOL → *The address*) that names another item, another gate or an older round, it is not yours: report that in one line and stay paused.
 
-When the gate is cleared:
+When a gate before ship is cleared:
 
 1. Remove `.awaiting-approval`.
 2. Update state: `gateState: cleared`.
@@ -260,7 +262,7 @@ Your status reports MUST lead with **exactly one** terminal-state tag from the t
 | Tag | Required preconditions | Orchestrator response |
 |---|---|---|
 | `gate-blocked:<phase>` | Phase complete; `.awaiting-approval` written; state updated. | Orchestrator surfaces gate to user. |
-| `merged` | User has reported merge complete. Verified via `gh pr view --json state,mergedAt`. | Orchestrator marks REQ done. |
+| `shipped` | The ship gate was approved; `/wrapup`'s `approve` branch is done and `pipeline-state.json` says `status: "shipped"`. | Orchestrator marks REQ done. |
 | `blocked` | Cannot proceed without human input that's not a gate. State updated with blocker details. | Orchestrator surfaces blocker; halts that REQ. |
 | `failed` | Pipeline failed past automatic recovery. Details in `pipeline-state.json.notes`. | Orchestrator surfaces failure; halts that REQ. |
 
@@ -283,10 +285,9 @@ For a single-repo REQ:
 - All tasks implemented and tests passing
 - `pr-draft.md`, `merge-checklist.md`, and vault updates written
 - Lesson candidates processed: `lesson-candidates.md` has a `## Candidate verdicts` table covering every candidate that was surfaced
-- User has run the merge and confirmed it landed
-- Terminal claim `merged` emitted
+- The ship gate approved and `status: "shipped"` written
+- Terminal claim `shipped` emitted
 
 For a cross-repo REQ:
-- Same as above, but stop after Phase 5's gate.
-- The user runs merges in `mergeOrder` from `config.yml`.
-- Terminal claim `gate-blocked:ship` followed by `merged` once the user confirms all repos landed.
+- Same as above; one approval at the ship gate covers every touched repo.
+- The user opens and merges the PRs in `mergeOrder` from `config.yml`, after the run is over.

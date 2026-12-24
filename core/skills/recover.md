@@ -36,7 +36,7 @@ Zero or more REQ/BUG IDs as arguments.
 2. **Load vault basics:** `.adlc/CLAUDE.md`, `.adlc/config.yml`, `.adlc/now.md`, `.adlc/hot.md` (last 20 entries).
 3. **Determine scope:**
    - If IDs were provided, resolve each per VAULT-LAYOUT's `resolve` rule: `find .adlc/specs -maxdepth 4 -type d -name '<ID>-*'` for a REQ, the same against `.adlc/bugs` for a bug, `find .adlc/sprints -maxdepth 2 -name '<ID>.json'` for a sprint. No hit: halt and ask. Two hits: show both and ask, never take the first. Each hit minus the leading `.adlc/` is that entry's `<REQ_PATH>` (or `<BUG_PATH>`), so every path below reads `.adlc/<REQ_PATH>/…`.
-   - If no IDs, enumerate rather than listing the trees: `find .adlc/specs -maxdepth 4 -type d -name 'REQ-*' -not -path '*/_archive/*'`, the same against `.adlc/bugs` with `BUG-*`, and `find .adlc/sprints -maxdepth 2 -name 'SPRINT-*.json'`. Depth catches flat and bucketed folders in one pass, and `_archive/` stays out — an archived REQ is terminal by definition. Match on the folder's own name, never on `pipeline-state.json`: it's gitignored, so on a fresh clone the scan would find nothing to recover. Collect every entry that isn't `prState: "merged"` with `mergedAt` older than 7 days. Skip any REQ that already has `recoveredAt` set unless the user invoked it by name. If the user names an archived REQ explicitly, treat it as read-only history — surface its state, don't recover it.
+   - If no IDs, enumerate rather than listing the trees: `find .adlc/specs -maxdepth 4 -type d -name 'REQ-*' -not -path '*/_archive/*'`, the same against `.adlc/bugs` with `BUG-*`, and `find .adlc/sprints -maxdepth 2 -name 'SPRINT-*.json'`. Depth catches flat and bucketed folders in one pass, and `_archive/` stays out — an archived REQ is terminal by definition. Match on the folder's own name, never on `pipeline-state.json`: it's gitignored, so on a fresh clone the scan would find nothing to recover. Collect every entry that isn't finished: leave out `status: "shipped"`, and from older runs `prState: "merged"`. An older item whose ship gate cleared, with no `status`, is finished too (VAULT-LAYOUT → *Finished*: phase 5, or 3 for a task, and the cleared gate is `ship`); collect it only when it has no record. If the user names a finished item, diagnose it all the same. Skip any REQ that already has `recoveredAt` set unless the user invoked it by name. If the user names an archived REQ explicitly, treat it as read-only history — surface its state, don't recover it.
 
 ## Steps
 
@@ -48,7 +48,7 @@ For each REQ/BUG/sprint, gather signals.
 
 - `currentPhase`, `gateState`, `currentPhaseGate`
 - `isolation`, `workPath`, `worktree`, `branch`
-- `prState`, `mergedAt`, `terminal` (if present)
+- `status`, `shippedAt`, `terminal` (if present), and `prState`, `mergedAt` from older runs
 - `recoveredAt`, `recoveryNotes` (if previously recovered)
 
 **From git (read-only operations only):**
@@ -74,11 +74,12 @@ Inventory which artifact files exist: `requirement.md`, `architecture.md`, `task
 | Signals | Classification | Recommended action |
 |---|---|---|
 | Branch alive, unmerged, work path exists, artifacts match `currentPhase` | **in-sync-alive** | suggest `/proceed` to resume |
-| Branch merged (or PR found merged), `currentPhase < 5` or `prState != merged` | **stale-state-reality-further** | back-fill missing phases, mark merged |
-| Branch merged AND `currentPhase == 5` cleared but vault capture missing (no recent hot.md entry, no `recoveredAt`) | **stale-state-reality-matches** | back-fill vault capture only |
+| Ship gate cleared (finished per VAULT-LAYOUT → *Finished*), record present — whatever the branch and PR say | **in-sync-shipped** | nothing to do: the run ended at ship, and the PR decides the rest |
+| Branch merged (or PR found merged) while the ship gate never cleared (not finished per the same rule, no marker on disk) | **stale-state-reality-further** | back-fill missing phases, mark shipped |
+| Ship gate cleared but vault capture missing (no record, no `recoveredAt`) | **stale-state-reality-matches** | back-fill vault capture only |
 | No branch, no merge detected, no commits in base referencing the REQ, work path missing | **abandoned** | mark aborted with reconciliation note |
 | `.awaiting-approval` present, branch alive, artifacts match its `Phase:` — whatever `gateState` says | **in-sync-at-gate** | suggest `/proceed`; it re-emits the gate. If `gateState` is not `awaiting`, set it (`currentPhaseGate` from the marker's `Phase:`) and note `recoveryNotes: "gateState restored from marker"` |
-| State claims shipped (`prState == "merged"`) but branch is alive and unmerged | **divergent** | surface raw signals; user decides |
+| An older run claims a merge (`prState == "merged"`) but the branch is alive and unmerged | **divergent** | surface raw signals; user decides |
 | Sprint registry `status: "running"`, all its REQs already classified non-running | **sprint-stuck** | mark sprint ended |
 
 If signals don't cleanly fit any bucket, classify as `divergent` and surface the raw signals — let the user judge. Never guess.
@@ -106,7 +107,7 @@ Scanned: <count> entries (<spec-count> REQs, <bug-count> bugs, <sprint-count> sp
      Reality: merged via PR #117 on 2026-05-09
      Status:  records are behind — this actually shipped
               (stale-state-reality-further)
-     Recommend: recover (back-fill phases 4-5, mark merged)
+     Recommend: recover (back-fill phases 4-5, mark shipped)
 
   2. REQ-051-export-button
      Claimed: phase 2 (architect) / gateState: cleared · marker: none
@@ -187,14 +188,14 @@ Process one entry at a time as the user replies.
 
    Summary section drawn from `requirement.md`'s Goal (rewritten in past tense). Changes section listing the touched files from `git diff <base>..<branch> --stat`.
 
-3b. **Write the record** `.adlc/<REQ_PATH>.md` from `templates/record-template.md` as `/wrapup` step 3b would have (≤8KB, the budget hook's cap) — header from git (`Status: merged`, commits, lines), Goal from `requirement.md`, criteria marked `⚠ recovered — not verified at a gate`, What-changed from the `--stat`, Verification `recovered — /review did not run`, Knowledge = whatever step 4 captures. Add one line under `## Later`: `- <date> — back-filled by /recover; shipped outside the pipeline`. A recovered item that already has a record (the user ran `/wrapup` and only the state drifted) keeps it untouched. `pipeline-state.phases` (the trail, 1.10) is advisory here — never required for recovery, never repaired; if present, write the record's `## Trail` from it as `/wrapup` does (asks in their own `asks:` clause, never as rounds), else `Trail: not recorded`. `## Design as built` and `## Story` are written only from what the working set still holds — the `## As built` section of `architecture.md` and a ship-gate `debrief.md` — and left out otherwise; never reconstructed from memory.
+3b. **Write the record** `.adlc/<REQ_PATH>.md` from `templates/record-template.md` as `/wrapup` step 3b would have (≤8KB, the budget hook's cap) — header from git (`Status: shipped`, `Opened → shipped` with the merge date when git shows one, commits, lines), Goal from `requirement.md`, criteria marked `⚠ recovered — not verified at a gate`, What-changed from the `--stat`, Verification `recovered — /review did not run`, Knowledge = whatever step 4 captures. Add one line under `## Later`: `- <date> — back-filled by /recover; shipped outside the pipeline`. A recovered item that already has a record (the user ran `/wrapup` and only the state drifted) keeps it untouched. `pipeline-state.phases` (the trail, 1.10) is advisory here — never required for recovery, never repaired; if present, write the record's `## Trail` from it as `/wrapup` does (asks in their own `asks:` clause, never as rounds; `predict` and `summary` rounds from an older run included), else `Trail: not recorded`. `## Design as built` and `## Story` are written only from what the working set still holds — the `## As built` section of `architecture.md` and a ship-gate `debrief.md` — and left out otherwise; never reconstructed from memory.
 
 4. **Capture user-provided knowledge.** For each lesson the user named, create `.adlc/knowledge/lessons/LESSON-<REQ_ID>-<n>-<slug>.md` from `templates/lesson-template.md` — the ID is namespaced under the recovered REQ, scan per `core/VAULT-LAYOUT.md` → `mint(lesson)` (never a vault-wide count; legacy `LESSON-NNN` files are frozen). Add a banner: `> **STATUS: needs verification** — captured during recover of REQ-NNN; expand from memory when you have time.` For each gotcha, append to `.adlc/knowledge/gotchas.md` with the next sequential `^g##` anchor, same banner style.
 
 5. **Update navigation files:**
 
    ```markdown
-   ## [YYYY-MM-DD] req-recovered | REQ-NNN-<slug> | back-filled from <old-phase>/<old-gate> to merged
+   ## [YYYY-MM-DD] req-recovered | REQ-NNN-<slug> | back-filled from <old-phase>/<old-gate> to shipped
    ```
 
    Plus one entry per captured artifact: `## [YYYY-MM-DD] lesson | L-REQ-NNN-n — <title> (recovered)` and `## [YYYY-MM-DD] gotcha | G-NN — <title> (recovered)`.
@@ -209,10 +210,10 @@ Process one entry at a time as the user replies.
      "completedPhases": [0, 1, 2, 3, 4, 5],
      "gateState": "cleared",
      "currentPhaseGate": "ship",
-     "prState": "merged",
-     "mergedAt": "<detected-or-best-guess>",
+     "status": "shipped",
+     "shippedAt": "<detected-or-best-guess>",
      "recoveredAt": "<now>",
-     "recoveryNotes": "back-filled from <old-phase>/<old-gate> to merged; user-captured: <N> lessons, <M> gotchas"
+     "recoveryNotes": "back-filled from <old-phase>/<old-gate> to shipped; user-captured: <N> lessons, <M> gotchas"
    }
    ```
 
@@ -311,7 +312,7 @@ If any `divergent` entries remain, list them with the raw signals so the user ca
 
 Per recovered REQ:
 
-- Updated `.adlc/<REQ_PATH>/pipeline-state.json` with `recoveredAt`, `recoveryNotes`, terminal/merged state
+- Updated `.adlc/<REQ_PATH>/pipeline-state.json` with `recoveredAt`, `recoveryNotes`, terminal/shipped state
 - `.adlc/<REQ_PATH>/verification.md` (placeholder, if missing)
 - `.adlc/<REQ_PATH>/pr-draft.md` (historical record, if missing)
 - The back-filled record `.adlc/<REQ_PATH>.md`; user-captured `.adlc/knowledge/lessons/LESSON-<REQ_ID>-<n>-<slug>.md` stubs; the regenerated `knowledge/lessons.md` and `index.md`

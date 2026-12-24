@@ -19,6 +19,8 @@ export const idOf = (s: string) => ID.exec(s)?.[1] ?? null
 const FOLDER = new RegExp(`^(${ID_SRC})-?(.*)$`)
 
 export type PipelineState = {
+  /** `task` for the slim pipeline (`/task`); `bugfix` or absent otherwise. */
+  kind?: string
   currentPhase?: number
   currentPhaseGate?: string
   gateState?: string
@@ -26,6 +28,9 @@ export type PipelineState = {
   taskStatus?: Record<string, string>
   prState?: string
   aborted?: boolean
+  /** `shipped` once the ship gate is approved: the run is over, the item is history. `shippedAt` says when. */
+  status?: string
+  shippedAt?: string
   createdAt?: string
   branch?: string
   workPath?: string
@@ -82,8 +87,20 @@ export function buildReq(
   }
 }
 
-export function isActive(st: PipelineState): boolean {
-  return st.prState !== 'merged' && st.aborted !== true && st.currentPhase !== undefined
+/** A kind's last phase, where its ship gate is: `/task`'s two gates are plan (1) and ship (3). */
+const lastPhaseOf = (st: PipelineState) => (st.kind === 'task' ? 3 : REQ_PHASES.length)
+/** The ship gate cleared. An older toolkit wrote only this at `approve` and then waited for `merged`, which no longer comes. */
+const shipCleared = (st: PipelineState) =>
+  st.gateState === 'cleared' && (st.currentPhase ?? 0) >= lastPhaseOf(st) && (st.currentPhaseGate ?? 'ship') === 'ship'
+/** The run ended at ship approve: `status` says so, or an older toolkit's cleared ship gate does. */
+export const isShipped = (st: PipelineState) => st.status === 'shipped' || shipCleared(st)
+/**
+ * Still running: not shipped (`status`, written at ship approve; or an older toolkit's cleared ship gate), not merged
+ * (`prState`), not aborted. `atGate`: its marker is on disk, which wins over a `gateState` that lags it.
+ */
+export function isActive(st: PipelineState, atGate = false): boolean {
+  if (!atGate && shipCleared(st)) return false
+  return st.status !== 'shipped' && st.prState !== 'merged' && st.aborted !== true && st.currentPhase !== undefined
 }
 
 /** First REQ/BUG id and first TASK id mentioned in a dispatch prompt. */
@@ -307,8 +324,8 @@ export function ringGlyph(pct: number): string {
 
 /** The reply is a plain approve and nothing else: `approve`, or `approve, reject ADR-NNN`, optionally followed by
  *  the pane's `[flightdeck] …` trailer line. A note after it (`approve, but rename X first`, `approve — looks right`)
- *  is rework the next phase needs its context for, so it is not. Nor `approved`, `revise`, `fix …`, `abort`,
- *  `merged`. Case and spacing ignored. Placeholders (`<…>`) are dropped from an option's label only: typed, a
+ *  is rework the next phase needs its context for, so it is not. Nor `approved`, `revise`, `fix …`,
+ *  `abort`. Case and spacing ignored. Placeholders (`<…>`) are dropped from an option's label only: typed, a
  *  bracketed part is the person's own note (`approve <but rename X first>`), so it is not approve-like. */
 export function isApproveLike(text: string, from: 'label' | 'typed' = 'label'): boolean {
   const bare = text.replace(/\n\s*\[flightdeck\][^\n]*\s*$/, '')
@@ -407,7 +424,8 @@ export function parseGateCard(text: string): GateCard | null {
 // ---------- asks: rounds the trail records beside a gate's, never a gate round ----------
 
 /**
- * The ask decisions (`--decision predict|summary|debrief`). The trail hook keeps its own copy
+ * The ask decisions (`--decision predict|summary|debrief`). No skill asks for `predict` or `summary` any more; old
+ * rounds still hold them and must not count as gate rounds. The trail hook keeps its own copy
  * (`ASK_DECISIONS` in core/extras/claude/hooks/adlc-trail.mjs; the mod cannot import it);
  * tests/hooks/ask-list-parity.test.mjs fails when the two lists differ.
  */
