@@ -6,6 +6,10 @@ Labels used below: **[breaking]** needs action on update, **[protocol]** changes
 
 ## [Unreleased]
 
+### Fixed
+
+- **The flightdeck can see a REQ whose folder lives only in its worktree** (`adlc-flightdeck` v0.12.1, BUG-001) **[tooling]**. In worktree mode the REQ's folder is written inside the worktree, and the mod read only the main checkout's vault, so the band showed another REQ while that one sat at its gate. The mod now asks `git worktree list` (at most once a minute, never while drawing) and takes a worktree's folder only when its `pipeline-state.json` names that worktree; old copies of other REQs in worktrees stay hidden, and a REQ in both places shows once (the worktree's copy while it is active). The compact brief names the worktree's files by their full path. On update: update the mod; nothing to migrate.
+
 ### The flightdeck draws through the A2UI catalog, and shows Claude's note at a gate (`adlc-flightdeck` v0.12.0) **[tooling]**
 
 The catalog locked in REQ-003 was a contract nothing drew from, and the note `ui aside` writes at a gate was stored but never shown. Every later UI piece (live cards, the 1.18 export) would have had to be drawn twice.

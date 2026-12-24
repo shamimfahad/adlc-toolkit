@@ -482,7 +482,7 @@ const mdRows = (v: Record<string, unknown>) => (Array.isArray(v.rows) ? (v.rows 
 
 /**
  * Section: one titled block of evidence. `block`: 0.11.0's Sec, or, folded, its one `TITLE  gist ›` row (`fold-<key>`);
- * `columns`: YOU SAID beside CLAUDE FOUND; `story`: a debrief section, its label in the gutter (≥110) or its head row
+ * `story`: a debrief section, its label in the gutter (≥110) or its head row
  * above it, folded to `LABEL  gist ›` (`story-<label>`), its head a fold button once the reader pinned it.
  */
 const Section: Adapter = (c, a) => {
@@ -497,15 +497,6 @@ const Section: Adapter = (c, a) => {
         <Button key={str(v.btn)} plain onPress={() => a.ctx.unfold?.(`block:${key}`)}>
           <Text wrap="truncate-end"><Text bold color={C.dim}>{str(v.title)}</Text><Text color={C.dim}>  {str(v.foldText)} ›</Text></Text>
         </Button>
-      )
-    }
-    if (v.form === 'columns') {
-      const [l, r] = (Array.isArray(c.children) ? c.children : []) as string[]
-      return (
-        <Box flexDirection="row">
-          <Box width={num(v.leftW) ?? 0} flexShrink={0} marginRight={3} flexDirection="column">{(l ? a.draw(l) : null) as never}</Box>
-          <Box flexGrow={1} flexDirection="column">{(r ? a.draw(r) : null) as never}</Box>
-        </Box>
       )
     }
     return secOf(a.els, str(v.title), typeof v.count === 'string' ? v.count : null, rowsOfKids(c, a))
@@ -558,7 +549,7 @@ const Section: Adapter = (c, a) => {
   )
 }
 
-/** Markdown: prose as the builder wrapped it, one element per row (a story section's text, a table, YOU SAID). */
+/** Markdown: prose as the builder wrapped it, one element per row (a story section's text, a table, CLAUDE FOUND). */
 const Markdown: Adapter = (c, a) => { const v = a.view(c); return mdRows(v).map(r => storyRowOf(a, r, num(v.w) ?? 0)) }
 
 /** DiagramBlock: a story fence as scan()'s cached mermaid-ascii drawing, else its source (`Code`). Never runs mermaid-ascii. */

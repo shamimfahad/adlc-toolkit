@@ -176,6 +176,54 @@ export function partsOf(rel: string): { month: string | null; author: string | n
   return { month, author, archived }
 }
 
+// ---------- worktrees (BUG-001) ----------
+
+/** One entry of `git worktree list --porcelain`. */
+export type WorktreeEntry = { path: string; branch: string | null; detached: boolean; bare: boolean; locked: boolean; prunable: boolean }
+
+/** A path as compared: forward slashes, no trailing slash, macOS's `/private/var` and `/private/tmp` as `/var` and `/tmp` (G15). */
+export const pathSame = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private\/(var|tmp)(?=\/|$)/, '/$1')
+
+/** `git worktree list --porcelain`: blocks split by a blank line, each opened by `worktree <path>`. Unknown lines are skipped. */
+export function parseWorktreeList(text: string): WorktreeEntry[] {
+  const out: WorktreeEntry[] = []
+  let cur: WorktreeEntry | null = null
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (!line.trim()) { cur = null; continue }
+    const sp = line.indexOf(' ')
+    const key = sp < 0 ? line : line.slice(0, sp)
+    const val = sp < 0 ? '' : line.slice(sp + 1)
+    if (key === 'worktree') {
+      cur = { path: val, branch: null, detached: false, bare: false, locked: false, prunable: false }
+      out.push(cur)
+    } else if (!cur) continue
+    else if (key === 'branch') cur.branch = val.replace(/^refs\/heads\//, '')
+    else if (key === 'detached') cur.detached = true
+    else if (key === 'bare') cur.bare = true
+    else if (key === 'locked') cur.locked = true
+    else if (key === 'prunable') cur.prunable = true
+  }
+  return out
+}
+
+/** The worktrees whose own vault the scan also reads: not bare, not prunable, not `home` (the vault's checkout); once each. */
+export function worktreeRoots(text: string, home: string): string[] {
+  const seen = new Set([pathSame(home)])
+  const out: string[] = []
+  for (const w of parseWorktreeList(text)) {
+    const key = pathSame(w.path)
+    if (w.bare || w.prunable || !key || seen.has(key)) continue
+    seen.add(key)
+    out.push(w.path.replace(/\\/g, '/').replace(/\/+$/, ''))
+  }
+  return out
+}
+
+/** A worktree's copy of a REQ folder is that REQ's own only when its state names the worktree (`worktree` or `workPath`). */
+export const ownsWorktree = (st: PipelineState | null | undefined, root: string): boolean =>
+  !!st && [st.worktree, st.workPath].some(p => typeof p === 'string' && p !== '' && pathSame(p) === pathSame(root))
+
 /** History rows, newest first, filtered the way the Settings tab asks. */
 export function filterItems(items: FlightItem[], mode: 'all' | 'flying' | 'done', author: string | null, text: string): FlightItem[] {
   const q = text.trim().toLowerCase()
@@ -431,7 +479,14 @@ const SKILL_OF: Record<number, string> = { 1: 'spec', 2: 'architect', 3: 'implem
 
 /** The instructions the cockpit hands `$.session.compact` at a gate: what to keep, what is on disk, what to re-read. ≤1,200 characters. */
 export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: GateAsk | undefined, folder: string | undefined, vault: string | null, digestIds: readonly string[] = []): string {
-  const rel = folder && vault && folder.startsWith(vault) ? folder.slice(vault.length).replace(/^\/+/, '') : (folder ?? r.id)
+  const inside = !!folder && !!vault && folder.startsWith(vault)
+  const rel = folder && vault && inside ? folder.slice(vault.length).replace(/^\/+/, '') : (folder ?? r.id)
+  // BUG-001: a folder outside this vault (a REQ's own worktree) is named by its absolute path, and so are the marker's
+  // vault files, under that worktree's checkout: `.adlc/<rel>` would send a resumed session to the main checkout's copy.
+  const outside = folder && vault && !inside ? folder : null
+  const at = outside ?? `.adlc/${rel}`
+  const cut = outside ? outside.lastIndexOf('/.adlc/') : -1
+  const root = outside && cut > 0 ? `${outside.slice(0, cut)}/` : ''
   const skill = r.kind === 'bug' ? 'bugfix' : SKILL_OF[r.phase] ?? 'proceed'
   const vp = st?.phases?.[String(r.phase)]
   const open = (st?.phases?.['4']?.findings ?? []).filter(f => f.id && f.decision !== 'accept').map(f => f.id as string)
@@ -439,7 +494,7 @@ export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: G
   const tasks = Object.entries(st?.taskStatus ?? {}).sort(([a], [b]) => a.localeCompare(b)).slice(0, 12).map(([k, v]) => `${k} ${v}`)
   const words = (vp?.gates ?? []).map(g => g.note ?? '').filter(Boolean).slice(-3).map(n => `“${n.slice(0, 80)}”`)
   const since = r.waitingSince != null ? ` waiting since ${timeOf(r.waitingSince)}` : ''
-  const files = (ask?.files ?? []).slice(0, 4).map(f => `  ${f.startsWith('.adlc/') ? f : `.adlc/${f}`}`)
+  const files = (ask?.files ?? []).slice(0, 4).map(f => `  ${root}${f.startsWith('.adlc/') ? f : `.adlc/${f}`}`)
   const lines = [
     `ADLC gate compaction. Resuming ${r.id} (${rel}) at phase ${r.phase} ${r.phaseName}, gate ${st?.currentPhaseGate ?? r.phaseName},${since}. The vault is the record; the summary is not.`,
     `Keep verbatim: the gate's options and MY READ; open finding ids (${ids.join(', ') || 'none'}); the task list and status (${tasks.join(', ') || 'none'}); the user's own words from this phase's rounds${words.length ? ` (${words.join(' ')})` : ''}.`,
@@ -447,8 +502,8 @@ export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: G
     'After compaction, re-read in full before acting:',
     `  $TOOLKIT_PATH/core/skills/${skill}.md`,
     '  $TOOLKIT_PATH/core/GATE-PROTOCOL.md',
-    `  .adlc/${rel}/pipeline-state.json`,
-    `  .adlc/${rel}/.awaiting-approval`,
+    `  ${at}/pipeline-state.json`,
+    `  ${at}/.awaiting-approval`,
     ...files,
   ]
   let s = lines.join('\n')

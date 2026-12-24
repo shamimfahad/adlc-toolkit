@@ -11,15 +11,16 @@
 //     SubagentStart         phases[n].agents += { id, type, startedAt }
 //     SubagentStop          fills endedAt, task, verdict (first line of the last message), transcript
 //     Stop                  when .awaiting-approval exists: opens a gate round { at, card, ask } for the skill to close;
-//                           the card's GATE header names the REQ; an `ASK ·` turn (the summary ask, or the
-//                           predict ask's text form on an assistant with no question dialog) or a `DEBRIEF ·`
-//                           turn (`/debrief` run on its own) is not a gate. The story's ask has no text form. On
-//                           Claude predict and the story's ask are question dialogs (GATE-PROTOCOL → The trail
-//                           → Asks), so no Stop turn carries them
+//                           the card's GATE header names the REQ; a `DEBRIEF ·` turn (`/debrief`
+//                           run on its own) is not a gate, nor is an `ASK ·` turn (the predict and summary asks,
+//                           which no skill puts any more; still read for older sessions). The story's ask is a
+//                           question dialog (GATE-PROTOCOL → The trail → The ask), so no Stop turn carries it
 //
 //   cli   (node adlc-trail.mjs <cmd> …, also `node scripts/adlc.mjs trail <cmd> …`):
-//     gate     --req <id|path> --decision <approve|revise|fix|abort|merged|reframe|predict|summary|debrief|…> [--note "<the reply, verbatim>"] [--viewed <n/m>] [--by <name>] [--phase <n>]
-//                                    predict, summary and debrief are asks: they never close an open gate round
+//     gate     --req <id|path> --decision <approve|revise|fix|abort|reframe|debrief|…> [--note "<the reply, verbatim>"] [--viewed <n/m>] [--by <name>] [--phase <n>]
+//                                    debrief is an ask, and so are the retired predict and summary (no skill writes
+//                                    them; old rounds are still read): an ask never closes an open gate round.
+//                                    A note that ends with a cockpit trailer naming another item is refused: one line, exit 1
 //     reader   --req <id|path> [--by <name>]   the debrief's reader condition: `cold|warm|handover — <why>` (readerOf)
 //     findings --req <id|path> --json '[{"id","severity","decision","reason"}]' | --file <path>
 //     show     --req <id|path>
@@ -65,8 +66,13 @@ const GATE_LINE = /^[ \t]*(?:#+\s*|\*\*)?GATE \d+\/\d+ · [^\n]*\n/m;
 export const ASK_LINE = /^[ \t]*(?:#+\s*|\*\*)?(?:ASK · (?:Predict|Summary)|DEBRIEF) · /m;
 /** Decisions that record an ask, not a gate answer: they never close an open round and never count as gate rounds. */
 const ASK_DECISIONS = new Set(['predict', 'summary', 'debrief']);
-/** The trailer a reply sent from the cockpit ends with (adlc-flightdeck): the viewed count at implement and review, `pane` elsewhere. */
-const TRAILER = /\s*\[flightdeck\](?: viewed (\d{1,3})\/(\d{1,3}) files?| pane)\s*$/;
+/**
+ * The trailer a reply sent from the cockpit ends with (GATE-PROTOCOL → The address): the item, gate and round it
+ * answers, then the viewed count at implement and review, `pane` elsewhere. Older cockpits send no address.
+ * Groups: id, gate, round, n, m. The same regex as REPLY_TRAILER in the flightdeck mod (hooks/vault.ts), which
+ * cannot import this file; tests/hooks/reply-trailer-parity.test.mjs compares the two.
+ */
+export const TRAILER = /\s*\[flightdeck\](?: (\S+) · ([a-z][a-z-]*) gate · round (\d{1,3}) ·)? (?:viewed (\d{1,3})\/(\d{1,3}) files?|pane)\s*$/;
 
 function findVault(start) {
   let dir = resolve(start);
@@ -100,7 +106,17 @@ function readState(folder) {
   try { return JSON.parse(readFileSync(join(folder, 'pipeline-state.json'), 'utf8')); } catch { return null; }
 }
 
-const isTerminal = (st) => !st || st.prState === 'merged' || st.aborted === true || st.status === 'cancelled' || st.currentPhase === undefined;
+/**
+ * The run is over (core/VAULT-LAYOUT.md → Finished): `status: "shipped"` at the ship gate's approve. Before that
+ * status existed, a reported merge was `prState: "merged"`, and an approved ship gate only `cleared` at the kind's
+ * last phase (a task's is 3). `atGate`: the marker is on disk, and it wins over a `gateState` that lags it.
+ * The same rule as isActive in the flightdeck mod (hooks/model.ts); copies in adlc-knowledge.mjs,
+ * adlc-statusline.mjs and scripts/vault-gen.mjs.
+ */
+export const isFinished = (st, atGate = false) => st.status === 'shipped' || st.prState === 'merged' ||
+  (!atGate && st.gateState === 'cleared' && (st.currentPhase ?? 0) >= (st.kind === 'task' ? 3 : 5) && (st.currentPhaseGate ?? 'ship') === 'ship');
+const hasMarker = (folder) => existsSync(join(folder, '.awaiting-approval'));
+const isTerminal = (st, atGate) => !st || isFinished(st, atGate) || st.aborted === true || st.status === 'cancelled' || st.currentPhase === undefined;
 
 /**
  * The work item an id or path names; with none, the newest non-terminal one. `atGate` (Stop,
@@ -121,7 +137,7 @@ function resolveReq(vault, hint, { atGate = false } = {}) {
   let best = null, gate = null;
   for (const f of all) {
     const st = readState(f);
-    if (isTerminal(st)) continue;
+    if (isTerminal(st, hasMarker(f))) continue;
     let m = 0;
     try { m = statSync(join(f, 'pipeline-state.json')).mtimeMs; } catch {}
     if (!best || m > best.m) best = { f, m };
@@ -324,10 +340,14 @@ function cli(argv) {
       // reply keeps it; a note that is only the option is no note.
       const raw = flag('--note') || '';
       const t = TRAILER.exec(raw);
+      // An address is the item the reply answers. For any other item it is no answer here: write nothing. Its gate and
+      // round are the skill's to judge (GATE-PROTOCOL → The address); this command does not know the open round.
+      const item = basename(folder);
+      if (t?.[1] && t[1] !== item && t[1] !== idOf(item)) { console.error(`trail: reply addressed to ${t[1]}, not ${item} — not recorded`); return 1; }
       let note = cut(raw.replace(TRAILER, ''), NOTE_MAX);
       if (note.toLowerCase() === decision) note = '';
       const viewed = /^\d{1,3}\/\d{1,3}$/.test(flag('--viewed') || '') ? flag('--viewed') // an explicit count wins
-        : t && t[1] ? `${t[1]}/${t[2]}` : null; // files opened of files changed, from the cockpit
+        : t?.[4] ? `${t[4]}/${t[5]}` : null; // files opened of files changed, from the cockpit
       const via = t ? 'pane' : 'typed';
       const who = flag('--by') || by();
       let index = 0;
@@ -347,6 +367,7 @@ function cli(argv) {
         if (note) round.note = note;
         if (viewed) round.viewed = viewed;
         round.via = via;
+        if (t?.[1]) round.addressed = true;
         if (who) round.by = who;
       });
       const n = Number(flag('--phase')) || Number(st.currentPhase) || 1;
@@ -488,10 +509,11 @@ const askOutcome = (note) => { const n = String(note ?? '').trim().toLowerCase()
 function evidenceOf(folder, recordPath) {
   const id = ID_AT_START.exec(basename(folder ?? recordPath))?.[1] ?? basename(folder ?? recordPath);
   // rounds (1.12): every gate round but predict/summary/debrief — { phase, decided, via: pane|typed|unknown, compactions }
-  const f = { id, source: folder ? 'folder' : 'record', phase: 0, answers: [], rounds: [], midCompactions: 0, predict: null, summary: null, debrief: null, architect: false, ship: false, noWhere: [], behaviour: null };
+  const f = { id, source: folder ? 'folder' : 'record', phase: 0, answers: [], rounds: [], midCompactions: 0, predict: null, summary: null, debrief: null, architect: false, ship: false, noWhere: [], behaviour: null, finished: !folder };
   if (folder) {
     const st = readState(folder);
     if (st) {
+      f.finished = isFinished(st, hasMarker(folder)); // a shipped item's folder may stay on disk
       f.phase = livePhase(st);
       for (const [n, ph] of Object.entries(st.phases ?? {})) {
         const k = Number(n);
@@ -583,7 +605,7 @@ function stats(vault, argv) {
   const viaN = (v) => decided.filter((r) => r.via === v).length;
   const cmpTotal = rounds.reduce((s, r) => s + r.compactions, 0);
   const out = {
-    items: all.length, inFlight: all.filter((it) => it.source === 'folder').length, records: all.filter((it) => it.source === 'record').length,
+    items: all.length, inFlight: all.filter((it) => !it.finished).length, records: all.filter((it) => it.finished).length,
     viewed: { answers: answers.length, counted: counted.length, mean, lowApprovals: low.map((a) => ({ id: a.id, phase: a.phase, viewed: a.raw })) },
     predict: { gates: arch.length, asked: asked(arch, 'predict').length, answered: arch.filter((it) => it.predict === 'answered').length, unsure: arch.filter((it) => it.predict === 'unsure').length, skipped: arch.filter((it) => it.predict === 'skipped').length },
     summary: { gates: ship.length, asked: asked(ship, 'summary').length, answered: ship.filter((it) => it.summary === 'answered').length, skipped: ship.filter((it) => it.summary === 'skipped').length },

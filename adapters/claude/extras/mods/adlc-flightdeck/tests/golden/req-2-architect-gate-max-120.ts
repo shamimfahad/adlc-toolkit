@@ -627,63 +627,21 @@ export default {
         },
         {
          "type": "Box",
-         "props": {"flexDirection":"row"},
+         "props": {"flexDirection":"column","marginTop":1},
          "children": [
           {
-           "type": "Box",
-           "props": {"width":57,"flexShrink":0,"marginRight":3,"flexDirection":"column"},
-           "children": [
-            {
-             "type": "Box",
-             "props": {"flexDirection":"column","marginTop":1},
-             "children": [
-              {
-               "type": "Text",
-               "props": {"wrap":"truncate-end"},
-               "children": [{"type":"Text","props":{"bold":true,"color":"subtle"},"children":["YOU SAID"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"flexDirection":"column","paddingLeft":2},
-               "children": [
-                {
-                 "type": "Text",
-                 "props": {"color":"subtle","wrap":"truncate-end"},
-                 "children": ["nothing captured — the predict ask was skipped or"]
-                },
-                {"type":"Text","props":{"color":"subtle","wrap":"truncate-end"},"children":["answered elsewhere"]}
-               ]
-              }
-             ]
-            }
-           ]
+           "type": "Text",
+           "props": {"wrap":"truncate-end"},
+           "children": [{"type":"Text","props":{"bold":true,"color":"subtle"},"children":["CLAUDE FOUND"]}]
           },
           {
            "type": "Box",
-           "props": {"flexGrow":1,"flexDirection":"column"},
+           "props": {"flexDirection":"column","paddingLeft":2},
            "children": [
             {
-             "type": "Box",
-             "props": {"flexDirection":"column","marginTop":1},
-             "children": [
-              {
-               "type": "Text",
-               "props": {"wrap":"truncate-end"},
-               "children": [{"type":"Text","props":{"bold":true,"color":"subtle"},"children":["CLAUDE FOUND"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"flexDirection":"column","paddingLeft":2},
-               "children": [
-                {
-                 "type": "Text",
-                 "props": {"wrap":"truncate-end"},
-                 "children": ["A policy object, injected. `mermaid graph LR A[Gateway]"]
-                },
-                {"type":"Text","props":{"wrap":"truncate-end"},"children":["--> B[RetryPolicy]"]}
-               ]
-              }
-             ]
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": ["A policy object, injected. `mermaid graph LR A[Gateway] --> B[RetryPolicy]"]
             }
            ]
           }

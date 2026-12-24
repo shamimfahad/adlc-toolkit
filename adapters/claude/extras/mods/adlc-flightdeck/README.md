@@ -127,14 +127,27 @@ hints in either header.
 
 ### In flight
 
-A REQ is in flight when it has started (past phase 0), is not merged or aborted, and either has not
+A REQ is in flight when it has started (past phase 0), is not shipped, merged or aborted, and either has not
 reached its last phase (ship, or a BUG's last) or is waiting at a gate — so a REQ at the ship gate stays
 on the strip, and the band stays up for it. Everything else is History, whatever sprint registries it
-still carries.
+still carries. The run ends at the ship gate's `approve`: `pipeline-state.json` then says
+`status: "shipped"`, and the item is History at once (0.12.2). So is one approved under an older toolkit,
+whose ship gate is cleared with no `status`, and one it marked `prState: "merged"`. Merging or closing the
+PR changes nothing here.
 `k at gate` counts in-flight REQs with a marker. Chips never shrink: as many as fit the width, the
 selected one always among them, then `+n more ▾`, which opens the whole list — every REQ in flight by
 ID, the one shown marked `▸`, scrolled into view; a row opens that REQ's phases. Settings → *show all
 unshipped* puts every unshipped REQ back on the strip.
+
+**REQs in their own worktree (0.12.1).** In worktree mode a REQ's folder lives in its worktree's own
+`.adlc/`, not the main checkout's. The mod asks `git worktree list` from the vault's checkout at most once
+a minute, off the scan (a changed list rescans), and reads each worktree's `specs/` and `bugs/` too. It
+takes a folder from a worktree only when that folder's `pipeline-state.json` names the worktree
+(`worktree` or `workPath`): each worktree also holds its branch's old copies of other REQs, and those are
+never shown; nor are records there. Bare and prunable worktrees are skipped. When the main checkout has
+the same REQ, one entry shows: the worktree's while its state is active or once it has shipped, else the main checkout's. A
+session opened inside a worktree still sees only that worktree's vault, and `ui aside` must be run from
+the worktree.
 
 ## The cockpit: `/flight`
 
@@ -158,7 +171,7 @@ context fill. The evidence and the story fold before they push the options out o
 | Tab | Evidence |
 |---|---|
 | **spec** | `BEHAVIOUR` today / after · `ACCEPTANCE CRITERIA`, numbered, each by its bold lead |
-| **architect** | `YOU SAID` (your predict answer, from the vault trail: `couldn’t guess yet` for *not sure*, `skipped` for a skip) beside `CLAUDE FOUND` (the Approach) from 110 columns, under it below · `TASKS` as rails, tiers and parallel lanes |
+| **architect** | `CLAUDE FOUND` (the Approach), full width · `TASKS` as rails, tiers and parallel lanes |
 | **implement** | `FILES` — one row per changed file: viewed mark, link, a dot per task that names it, `+a −d` (opens the diff) |
 | **review** | `FINDINGS` grid (id · sev · where · finding · split · pick) · `ACCEPTANCE CRITERIA` met / not · `PLAN VS ACTUAL` |
 | **ship** | `WHAT APPROVING SETS IN MOTION`, numbered · `DIFFSTAT` with a `+`/`-` bar per file (opens the diff) — under the ship story, when the story was written at ship |
@@ -175,12 +188,22 @@ recommends marked `(recommended)`. Once the band has focus (a click, or ctrl+x t
 press them in order. There are no digit keys: the engine presses a band Button keyed with a digit
 typed into an empty prompt, so a digit there would answer a gate by accident.
 
-- A button sends the option as **your own message** (`$.prompt.submit` with `asUser`). At the
-  implement and review gates it carries `[flightdeck] viewed 4/7 files` on its last line, in
-  plain sight; elsewhere `[flightdeck] pane`. `trail gate` lifts the trailer into the round
-  (toolkit 1.12.1); an older `trail gate` leaves it in the note, which is harmless.
-- An option with an argument (`fix <ids>`, `revise <what>`) is an input with *send*; on a
-  surface without inputs (the phone) it fills the prompt with its head for you to finish.
+- A button sends the option as **your own message** (`$.prompt.submit` with `asUser`). Its last line,
+  in plain sight, is its address: which item, which gate and which round it answers (0.12.2).
+
+  ```
+  [flightdeck] REQ-sf-033 · verify gate · round 2 · viewed 4/7 files
+  [flightdeck] REQ-sf-033 · spec gate · round 1 · pane
+  ```
+
+  The first form is sent at implement and review once files have changed, the second elsewhere. The gate is
+  the marker's own name for it (`Phase:`), so the review tab's gate is `verify`; the round is the one the
+  GATE line shows: the rounds already answered, plus one, asks not counted. In a sprint this is how
+  Claude knows which pipeline an `approve` is for. Every reply the mod sends carries it, the composed
+  findings and a typed approve held for a compaction included; a reply you type and send yourself has none.
+  `trail gate` lifts the trailer out of the note, and the mod still reads the old one without an address.
+- An option with an argument (`fix <ids>`, `revise <what>`) fills the prompt with its head, the address
+  already under it and the caret between them: type the argument and send it.
 - One press, one reply: after a send the GATE line reads *sent* — "Sent to Claude. The flightdeck
   reopens at the next gate for this REQ." — until the turn completes. A reply sent while a background agent runs waits for the
   session to be idle.
@@ -207,7 +230,7 @@ Settings → *auto compact* does the same without the toggle, for approve answer
 - `off` (default) — nothing changes.
 - `on approve` — an answer that is just `approve` or `approve, reject ADR-NNN` compacts first, then is
   sent. An approve with a note after it (`approve, but rename X first`, or typed
-  `approve <but rename X first>`) is rework the next phase needs its context for, so it does not; nor do `revise`, `fix …`, `abort` and `merged`, and the ship gate never
+  `approve <but rename X first>`) is rework the next phase needs its context for, so it does not; nor do `revise`, `fix …` and `abort`, and the ship gate never
   does — there is no next phase.
 - `past compact at` — the same, but only when the context is at or past *compact at*.
 
@@ -289,8 +312,12 @@ one small diagram per section. The page reads that file; it never writes it.
   middle of a line is coloured, not pressable.
 - **Diagrams**: a ` ```mermaid ` fence of five nodes or fewer is drawn as boxes by `mermaid-ascii` when
   it is on PATH (see *Diagrams*); a bigger one, or one not drawn yet, shows as its source, one row per line.
-- **YOUR SUMMARY** (ship) sits beside SAY IT TO YOUR LEAD from 110 columns, under it below: the summary
-  you gave `/wrapup`, which of the changed files it names, and the ones it does not mention, in amber.
+- **SAY IT TO YOUR LEAD** is the summary Claude writes for you. It shows whenever the story has it; the
+  toolkit's `autonomy.summary: false` leaves it out of the story, and then it is not drawn. Nothing asks
+  you for one.
+- **YOUR SUMMARY** (ship) shows only for an item whose trail holds a summary an older `/wrapup` asked for:
+  beside SAY IT TO YOUR LEAD from 110 columns, under it below, with which of the changed files it names
+  and the ones it does not mention, in amber.
 - **Widths.** From 110 band columns the Debrief board: heads in an 18-column gutter, the story beside
   them. Below 110 the narrow board: one row per section, `HEAD  gist ›`, one unfolded in place (the
   first at first); press a row to unfold it, `×` to fold it. Section heads are click only.
@@ -319,7 +346,7 @@ scrolls is checked by `claude plugin test` and by Claude Code 2.1.318's live run
 Below 84 band columns (Settings → *narrow below*) the chips shrink to their number (`034 ●`),
 `history` / `settings` to `h` / `s`, and the tab row becomes a **list home**: one row per phase —
 its state, the last decision and rounds, findings that need a call at review, the viewed count at
-implement and review, predict / summary answered. The open gate's row takes the focus. A row opens
+implement and review. The open gate's row takes the focus. A row opens
 its page in the list's place with `‹ back` at its top left — the only back control there is.
 The rows have no key; click them, or Tab / Enter once the band has focus.
 
@@ -350,14 +377,14 @@ per vault in `$.store`; Settings forgets them.
 
 One row per finding from `verification.md`'s *Findings at a glance*; `your call` and disputed
 rows come first. Pick fix / accept / defer per row; *send* (`c`) sends `fix C1,M1 · accept m2`
-as your reply (with the viewed trailer), *edit first* puts it in the prompt box instead.
+as your reply (with its address), *edit first* puts it in the prompt box instead, address and all.
 `/review` records the verdicts as it always has.
 
 ### History
 
 By ID number; every row opens that REQ's phases, the one shown is marked `▸` and scrolled into view.
 Every REQ and BUG the vault knows — folders in flight on this clone, kept folders, and the
-committed records of finished work (so teammates' merged items appear with their author and
+committed records of finished work (so teammates' shipped items appear with their author and
 month from a partitioned vault). Filter by state, author, text. Pick one and the tabs
 retarget to it; it shows as the selected chip. The band's row keeps pointing at the REQ this
 session is flying.
@@ -415,7 +442,7 @@ renderer has to follow the same conventions:
 | `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the level-1 row (the `ReqStrip` is its left half) with `history · settings · ⤢/⤡ · ×`, then the `PhaseStrip` or a rule |
 | `PhaseStrip` | the wide tabs, or the list home below *narrow below* |
 | `GateCard` | the GATE line (from `/v/root`: glyph, tone, text), SO FAR, the story and blocks in page order, Claude's note, the rule, then the sent line or the card: summary, stacked options, the recommended option's consequence, the standard-options note, the `[⟳ compact first]` row |
-| `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt instead of sending |
+| `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt (its head, then the address) instead of sending |
 | `FindingsGrid` | the compose row: `send “…”` and `edit first` |
 | `ContextMeter` | the ring; with `showCompact`, pressing it compacts |
 
@@ -443,8 +470,10 @@ The queue lives in `hooks/model.ts` (`scanQueue`), so its tests drive the clock 
 **Proof.** `tests/golden/` holds 67 drawn trees captured from 0.11.0 before any of this changed (REQ,
 BUG and `/task` pages, every tab state, every width class, every fold, the band rows), and
 `tests/parity.test.tsx` checks today's tree equals each one. A golden that differs is a bug to fix,
-never a file to refresh. `node tests/golden/capture.mjs` captures them again in a temporary copy and
-says whether they are byte-identical (`CAPTURE=1` rewrites them; never needed). `tests/golden/buttons.json`
+never a file to refresh — unless a release changes what a page draws on purpose. Dropping `YOU SAID` (0.12.2)
+changes seven cells (`req-2-*`, `bug-2-plan-gate-max-120`): part of that change is capturing them again with
+`CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. `node tests/golden/capture.mjs` captures them again in a temporary copy and
+says whether they are byte-identical (`CAPTURE=1` rewrites them, for a change like that). `tests/golden/buttons.json`
 lists every keyed Button in the goldens; `buttons.test.mjs` (run by the toolkit's hook suite) fails when
 a Button is pressed by no test. The toolkit's hook suite (`node --test tests/hooks/*.test.mjs`, from the
 repo root) also runs `tests/hooks/flightdeck-catalog.test.mjs`: it runs the parity cells and lays out a set

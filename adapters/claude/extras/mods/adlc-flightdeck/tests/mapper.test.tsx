@@ -436,14 +436,14 @@ const evWorld = (on: On, n: number, o: { waiting?: boolean; lanes?: FlightLane[]
   }
   for (const [k, v] of Object.entries(fixed)) if (v !== undefined) state(on, k as Key, v)
   evFiles(on, { ...evDisk, ...(o.story === false ? {} : { [`${EV_FOLDER}/debrief.md`]: evStoryAt(EV_NAMES[n - 1] ?? 'ship') }) })
-  const w = { runs: [] as string[][], fills: [] as string[], submits: [] as string[], sent: [] as { text: string; asUser: boolean }[], sets: [] as { key: string; value: unknown }[] }
+  const w = { runs: [] as string[][], fills: [] as string[], cursors: [] as (number | undefined)[], submits: [] as string[], sent: [] as { text: string; asUser: boolean }[], sets: [] as { key: string; value: unknown }[] }
   on('process.run', async ($, e) => {
     const argv = [...(e as { argv: readonly string[] }).argv]
     w.runs.push(argv)
     const stdout = argv.includes('diff') ? 'diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n' : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  on('prompt.fill', async ($, e) => { w.fills.push(e.text); return { isFilled: true } as never })
+  on('prompt.fill', async ($, e) => { w.fills.push(e.text); w.cursors.push(e.cursor); return { isFilled: true } as never })
   on('prompt.submit', async ($, e) => {
     w.submits.push(e.text)
     w.sent.push({ text: e.text, asUser: e.origin.kind === 'plugin' && e.origin.asUser === true })
@@ -478,7 +478,7 @@ const EV_CARD: CardView = {
 const evPage = (o: Partial<PageView> = {}): PageView => {
   const tasks = Object.entries(evDisk).filter(([k]) => k.includes('/tasks/')).map(([k, t]) => parseTask(t, k.slice(k.lastIndexOf('/') + 1, -3)))
   return {
-    reqId: 'REQ-042', n: 4, kind: 'req', line: { glyph: '●', color: 'warning', text: 'awaiting — review · round 1', current: true }, gate: true, height: 'max', width: 118, narrow: false, wideStory: true, storyW: 100, foldAt: 110, twoCols: true, terminal: true, now: 5000,
+    reqId: 'REQ-042', n: 4, kind: 'req', line: { glyph: '●', color: 'warning', text: 'awaiting — review · round 1', current: true }, gate: true, height: 'max', width: 118, narrow: false, wideStory: true, storyW: 100, foldAt: 110, terminal: true, now: 5000,
     git: EV_GIT['REQ-042'], marks: { 'src/pay/retrypolicy.cs': 'h1' }, budget: 399, chromeRows: 5, topRows: 1, storyHere: true, openRow: false, sent: false,
     card: EV_CARD, secs: evSecs(4), pins: [], so: null,
     evidence: {
@@ -590,13 +590,13 @@ describe('Section, KeyValue and Checklist adapters: the spec page', () => {
   })
 })
 
-describe('Section (columns), Markdown and Checklist (tasks): the architect page', () => {
-  test('YOU SAID beside CLAUDE FOUND from 110; a task pressed opens its file', async ($, on) => {
+describe('Section, Markdown and Checklist (tasks): the architect page', () => {
+  test('CLAUDE FOUND stands alone; a task pressed opens its file', async ($, on) => {
     evWorld(on, 2)
     const ui = await $.ui.mount(evAt(120))
     await ui.press({ key: 'tab-2' })
     await settle(has(ui, 'task-TASK-001'))
-    expect(await ui.find({ type: 'Text', text: 'YOU SAID' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /YOU SAID/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: 'CLAUDE FOUND' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: 'A policy object, injected.' })).toBeDefined()
     await ui.press({ key: 'task-TASK-001' })
@@ -614,9 +614,8 @@ describe('Section (columns), Markdown and Checklist (tasks): the architect page'
     evWorld(on, 2)
     const ui = await $.ui.mount(evAt(100))
     await ui.press({ key: 'tab-2' })
-    await settle(has(ui, 'fold-you-said'))
-    await ui.press({ key: 'fold-you-said' })
-    await settle(async () => !(await has(ui, 'fold-you-said')()))
+    await settle(has(ui, 'fold-claude-found'))
+    expect(await ui.find({ key: 'fold-you-said' })).toBeUndefined()
     await ui.press({ key: 'fold-claude-found' })
     await settle(async () => !(await has(ui, 'fold-claude-found')()))
     expect(await ui.find({ type: 'Text', text: 'A policy object, injected.' })).toBeDefined()
@@ -698,11 +697,12 @@ describe('FindingsGrid, PlanVsActual and Checklist adapters: the review page', (
     expect((await ui.find({ key: 'compose' }))?.props.label).toBe('send “fix m1,M1 · accept C1”')
     await ui.press({ key: 'compose-edit' })
     await settle(() => w.fills.length > 0)
-    expect(w.fills).toEqual(['fix m1,M1 · accept C1'])
+    const addressed = 'fix m1,M1 · accept C1\n\n[flightdeck] REQ-042 · review gate · round 1 · viewed 0/3 files'
+    expect(w.fills).toEqual([addressed])
+    expect(w.cursors).toEqual(['fix m1,M1 · accept C1'.length])
     await ui.press({ key: 'compose' })
     await settle(() => w.submits.length > 0)
-    expect(w.submits.length).toBe(1)
-    expect(w.submits[0]).toMatch(/^fix m1,M1 · accept C1/)
+    expect(w.submits).toEqual([addressed])
     await ui.unmount()
   })
 
@@ -915,14 +915,14 @@ describe('GateCard and GateOption adapters: the card', () => {
 })
 
 describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
-  test('a pressed option: one submit with today\'s text, as the user, the pending stamp, one round', async ($, on) => {
+  test('a pressed option: one submit with its address, as the user, the pending stamp, one round', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
     const ui = await $.ui.mount(evAt(120))
     await ui.press({ key: 'tab-4' })
     await settle(has(ui, 'opt-abort'))
     await ui.press({ key: 'opt-abort' })
     await settle(() => roundsAt(w, 'review').length > 0)
-    expect(w.sent).toEqual([{ text: 'abort\n\n[flightdeck] viewed 0/3 files', asUser: true }])
+    expect(w.sent).toEqual([{ text: 'abort\n\n[flightdeck] REQ-042 · review gate · round 1 · viewed 0/3 files', asUser: true }])
     expect(pendings(w).map(p => p?.req ?? null)).toEqual(['REQ-042'])
     expect(roundsAt(w, 'review')).toEqual(['abort:pane'])
     expect(w.fills).toEqual([])
@@ -936,18 +936,18 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
     await settle(has(ui, 'opt-fix all'))
     await ui.press({ key: 'opt-fix all' })
     await settle(() => w.sent.length > 0)
-    expect(w.sent).toEqual([{ text: 'fix all\n\n[flightdeck] viewed 0/3 files', asUser: true }])
+    expect(w.sent).toEqual([{ text: 'fix all\n\n[flightdeck] REQ-042 · review gate · round 1 · viewed 0/3 files', asUser: true }])
     await ui.unmount()
   })
 
-  test('merged at ship', async ($, on) => {
+  test('merged at ship: an older toolkit\'s marker still offers it, and it is sent', async ($, on) => {
     const w = evWorld(on, 5, { marker: pressMarker(5, ['approve — run the merge checklist', 'merged — finalize state', 'abort — halt'], 'merged') })
     const ui = await $.ui.mount(evAt(120))
     await ui.press({ key: 'tab-5' })
     await settle(has(ui, 'opt-merged'))
     await ui.press({ key: 'opt-merged' })
     await settle(() => roundsAt(w, 'ship').length > 0)
-    expect(w.sent).toEqual([{ text: 'merged\n\n[flightdeck] pane', asUser: true }])
+    expect(w.sent).toEqual([{ text: 'merged\n\n[flightdeck] REQ-042 · ship gate · round 1 · pane', asUser: true }])
     expect(roundsAt(w, 'ship')).toEqual(['merged:pane'])
     await ui.unmount()
   })
@@ -959,18 +959,19 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
     await settle(has(ui, 'opt-escalate'))
     await ui.press({ key: 'opt-escalate' })
     await settle(() => w.sent.length > 0)
-    expect(w.sent).toEqual([{ text: 'escalate\n\n[flightdeck] pane', asUser: true }])
+    expect(w.sent).toEqual([{ text: 'escalate\n\n[flightdeck] REQ-042 · spec gate · round 1 · pane', asUser: true }])
     await ui.unmount()
   })
 
-  test('an option that takes an argument fills the prompt with its head and sends nothing', async ($, on) => {
+  test('an option that takes an argument fills the prompt with its head, the address under it, and sends nothing', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
     const ui = await $.ui.mount(evAt(120))
     await ui.press({ key: 'tab-4' })
     await settle(has(ui, 'opt-fix'))
     await ui.press({ key: 'opt-fix' })
     await settle(() => w.fills.length > 0)
-    expect(w.fills).toEqual(['fix '])
+    expect(w.fills).toEqual(['fix \n\n[flightdeck] REQ-042 · review gate · round 1 · viewed 0/3 files'])
+    expect(w.cursors).toEqual(['fix '.length]) // you type the argument above the address
     expect(w.sent).toEqual([])
     expect(pendings(w)).toEqual([])
     await ui.unmount()
@@ -1014,7 +1015,7 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
     await ui.press({ key: 'opt-abort' })
     await settle(() => w.sent.length > 0)
     expect(log).toEqual(['compact'])
-    expect(w.sent).toEqual([{ text: 'abort\n\n[flightdeck] viewed 0/3 files', asUser: true }])
+    expect(w.sent).toEqual([{ text: 'abort\n\n[flightdeck] REQ-042 · review gate · round 1 · viewed 0/3 files', asUser: true }])
     await ui.unmount()
   })
 })

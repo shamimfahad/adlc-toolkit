@@ -294,15 +294,11 @@ export default {
          "children": [
           {
            "type": "Button",
-           "props": {"key":"evidence","label":"⤢ the story · YOU SAID · CLAUDE FOUND · TASKS","plain":true,"dimColor":true},
+           "props": {"key":"evidence","label":"⤢ the story · CLAUDE FOUND · TASKS","plain":true,"dimColor":true},
            "press": {"plugin":"adlc-flightdeck"},
            "children": [
             {"type":"Text","props":{"color":"inactive"},"children":["⤢ "]},
-            {
-             "type": "Text",
-             "props": {"wrap":"truncate-end"},
-             "children": ["the story · ","YOU SAID · CLAUDE FOUND · TASKS"]
-            }
+            {"type":"Text","props":{"wrap":"truncate-end"},"children":["the story · ","CLAUDE FOUND · TASKS"]}
            ]
           }
          ]

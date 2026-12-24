@@ -1,5 +1,5 @@
 ---
-description: "Writes debrief.md — the story of one REQ, told the way a developer walks their senior through the change, in eight labelled sections with a pointer on every claim. Every phase skill runs it right before its gate marker and on every revise; the cockpit draws it above the gate's options. Pitched to the reader the trail shows. No gate, no marker, no git writes."
+description: "Writes debrief.md — the story of one REQ, told the way a developer walks their senior through the change, in up to eight labelled sections with a pointer on every claim. Every phase skill runs it right before its gate marker and on every revise; the cockpit draws it above the gate's options. Pitched to the reader the trail shows. No gate, no marker, no git writes."
 ---
 
 Toolkit root: .adlc-toolkit

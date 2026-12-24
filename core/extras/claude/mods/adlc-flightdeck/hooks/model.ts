@@ -29,6 +29,10 @@ export type PipelineState = {
   createdAt?: string
   branch?: string
   workPath?: string
+  /** `branch` or `worktree` (config `workflow.isolation`, recorded at architect). */
+  isolation?: string
+  /** The REQ's own worktree, in worktree mode: the scan takes a worktree's copy of the folder only when this (or `workPath`) names it. */
+  worktree?: string
   notes?: string[]
   /** 1.10: per-phase sessions, agents, gate rounds and findings decisions, written by the trail hook and the skills. */
   phases?: Record<string, VaultPhase>

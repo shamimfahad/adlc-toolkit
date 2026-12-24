@@ -70,7 +70,7 @@ import {
 import {
   age, artifactsFor, compactBrief, dateOf, filterItems, firstLine, hotFor, hotTail, notesFor, optionHead, optionsFromDecision, standardOptions, idOrder, flyingTarget,
   inFlight, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseNames, phaseOf, recordDecisionsFor, recordSectionsFor, replyFor, replyOf,
-  sectionOf, sprintMembers, stripOf, timeOf, trailerFor, type HotEvent, type Record_, type VaultPhase,
+  sectionOf, sprintMembers, stripOf, timeOf, trailerFor, ownsWorktree, worktreeRoots, type HotEvent, type Record_, type VaultPhase,
 } from './vault'
 
 const deckA = atom({ plugin: 'adlc-flightdeck', key: 'deck' } as const, { vault: null, reqs: [], scannedAt: 0 } as FlightDeck)
@@ -102,6 +102,7 @@ const LINGER_MS = 9000 // a landed lane stays on the live list this long
 const GATE_TICK_MS = 60_000 // while only gates wait, the clock the band draws moves this often
 const SPAN_MS = 60_000 // the live time axis
 const GIT_EVERY_MS = 8000 // git is asked about a REQ at most this often
+const WORKTREES_EVERY_MS = 60_000 // `git worktree list` is asked at most this often (BUG-001)
 const MAX_DEPTH = 4
 const CARD_MAX = 8000
 const DOC_MAX = 60_000
@@ -177,6 +178,13 @@ let agentsSeen: { at: number; places: Map<string, number> | null } = { at: 0, pl
 const lastPlace = new Map<string, number>() // lane id → the number it was last drawn with
 let compacting = false // a reply is held for a compaction (compactThenSend): typed replies, buttons and the ring wait for it
 let compactInFlight = false // the engine's compaction has not settled — it can outlive the give-up: no second one starts
+// BUG-001: the other worktrees of the vault's checkout, from `git worktree list`, refreshed off the scan's path (never awaited
+// by a scan or a draw). A REQ in worktree mode keeps its folder in its worktree's own vault; the scan reads those too.
+let worktrees: string[] = []
+let worktreesAt: number | null = null // when the list was last asked for
+let worktreesBusy = false
+/** A worktree folder's pipeline-state.json, by mtime: only the fields the ownership check reads (a full state can be 77 KB). */
+const ownerCache = new Map<string, { mtime: number; st: PipelineState | null }>()
 
 type Dollar = Parameters<Hook<'session.start'>>[0]
 
@@ -271,6 +279,85 @@ async function walk($: Dollar, root: string, rel: string, depth: number, out: Fo
   }
 }
 
+/**
+ * BUG-001: asks `git worktree list --porcelain` from the vault's checkout, at most once a minute, and keeps the other
+ * worktrees (not bare, not prunable). Called with `void` from scan(); a changed list queues a rescan. A failed ask
+ * keeps the last list.
+ */
+async function refreshWorktrees($: Dollar): Promise<void> {
+  if (!vault || worktreesBusy) return
+  const now = await $.clock.now()
+  if (worktreesAt !== null && now - worktreesAt < WORKTREES_EVERY_MS) return
+  worktreesAt = now
+  worktreesBusy = true
+  try {
+    const home = parent(vault)
+    const out = await git($, home, ['worktree', 'list', '--porcelain'])
+    if (out === null) return
+    const next = worktreeRoots(out, home)
+    if (next.join('\n') === worktrees.join('\n')) return
+    worktrees = next
+    ownerCache.clear()
+    queueScan($)
+  } finally { worktreesBusy = false }
+}
+
+/** A worktree folder's state as the ownership check needs it, cached by mtime; null when it has none or it doesn't parse. */
+async function ownerOf($: Dollar, folder: string): Promise<{ st: PipelineState; mtime: number } | null> {
+  const path = `${folder}/pipeline-state.json`
+  let mtime = 0
+  try { mtime = (await $.fs.stat(path)).mtimeMs } catch { return null }
+  const hit = ownerCache.get(path)
+  if (hit && hit.mtime === mtime) return hit.st ? { st: hit.st, mtime } : null
+  let st: PipelineState | null = null
+  try {
+    const raw = JSON.parse(await $.fs.read(path)) as unknown
+    if (raw && typeof raw === 'object') {
+      const s = raw as PipelineState
+      st = { worktree: s.worktree, workPath: s.workPath, prState: s.prState, aborted: s.aborted, currentPhase: s.currentPhase }
+    }
+  } catch {}
+  ownerCache.set(path, { mtime, st })
+  return st ? { st, mtime } : null
+}
+
+/**
+ * BUG-001: the main vault's walk plus the REQ/BUG folders each worktree owns. A worktree also carries its branch's old
+ * copies of other REQs, so a folder is taken only when its pipeline-state names that worktree; records there are never
+ * taken. One copy per id: where the main vault has the same id, the worktree's replaces it only while its own state is
+ * active; between worktrees, the active one, then the newer state. With no worktrees the main walk comes back as it was.
+ */
+async function withWorktrees($: Dollar, main: Found[]): Promise<Found[]> {
+  if (!worktrees.length) return main
+  const best = new Map<string, { f: Found; active: boolean; mtime: number }>()
+  for (const root of worktrees) {
+    const there: Found[] = []
+    for (const shelf of ['specs', 'bugs']) await walk($, `${root}/.adlc/${shelf}`, shelf, 1, there)
+    for (const f of there) {
+      if (f.kind !== 'dir') continue
+      const own = await ownerOf($, f.path)
+      if (!own || !ownsWorktree(own.st, root)) continue
+      const { id } = splitFolder(f.name)
+      const active = isActive(own.st) && !partsOf(f.rel).archived
+      const have = best.get(id)
+      if (!have || (active && !have.active) || (active === have.active && own.mtime > have.mtime)) best.set(id, { f, active, mtime: own.mtime })
+    }
+  }
+  if (!best.size) return main
+  const idOfFound = (f: Found) => splitFolder(f.name).id
+  const inMain = new Set(main.filter(f => f.kind === 'dir').map(idOfFound))
+  const out: Found[] = []
+  const placed = new Set<string>()
+  for (const f of main) {
+    const id = idOfFound(f)
+    const wt = f.kind === 'dir' ? best.get(id) : undefined
+    if (!wt?.active) { out.push(f); continue }
+    if (!placed.has(id)) { out.push(wt.f); placed.add(id) } // the main copy (every one of it) gives way to the active worktree copy
+  }
+  for (const [id, wt] of best) if (!inMain.has(id)) out.push(wt.f)
+  return out
+}
+
 /** A vault scan that remembers whether it threw: the band is `blocked` until the next good one (ADV-007). */
 async function scan($: Dollar): Promise<void> {
   try {
@@ -285,8 +372,10 @@ async function scan($: Dollar): Promise<void> {
 async function scanVault($: Dollar): Promise<void> {
   vault ??= await findVault($)
   if (!vault) return
-  const found: Found[] = []
-  for (const shelf of ['specs', 'bugs']) await walk($, `${vault}/${shelf}`, shelf, 1, found)
+  const main: Found[] = []
+  for (const shelf of ['specs', 'bugs']) await walk($, `${vault}/${shelf}`, shelf, 1, main)
+  void refreshWorktrees($).catch(() => {}) // never awaited: a changed list queues its own rescan
+  const found = await withWorktrees($, main)
   const now = await $.clock.now()
   const reqs: FlightReq[] = []
   const items = new Map<string, FlightItem>()

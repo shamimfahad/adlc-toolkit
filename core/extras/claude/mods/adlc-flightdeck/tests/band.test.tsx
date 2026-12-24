@@ -2,7 +2,8 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test, type TestBody } from 'claude-code/testing'
 
 import type { FlightBandInput, FlightBandState } from '../types'
-import { bandState } from '../hooks/model'
+import { bandState, buildReq } from '../hooks/model'
+import { compactBrief, ownsWorktree, parseMarker, parseWorktreeList, pathSame, worktreeRoots } from '../hooks/vault'
 
 // The band's state (REQ-004 TASK-006, plan v1.17 §3): the precedence table, and the `blocked` causes wired to the events
 // that set and clear them (ADV-007). The row draws the same in every state (the parity goldens hold it), so the wiring
@@ -152,5 +153,192 @@ describe('band state: blocked, its causes and their clears (ADV-007)', () => {
     await w.clock.advance(16_000)
     await w.clock.settle()
     expect(await drawn($, w)).toBe('band: idle')
+  })
+})
+
+// ---------- BUG-001: a REQ whose folder lives only in its worktree ----------
+
+const WT = 'D:/repo/.worktrees/REQ-sf-036-module-registry'
+const MAIN_034 = 'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-034-gate-turn'
+const WT_036 = `${WT}/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry`
+const MARKER_036 = [
+  'Phase: architect', 'REQ: REQ-sf-036-module-registry', 'Gate: 2/5', 'Ask: Approve the plan?',
+  'Options:', '  - approve — start implement', '  - revise <what> — I change the plan, ask again', 'Recommended: approve',
+].join('\n')
+const owned036 = { currentPhase: 2, gateState: 'awaiting', isolation: 'worktree', worktree: WT, workPath: WT }
+const porcelainOf = (...blocks: string[][]) => blocks.map(b => b.join('\n')).join('\n\n') + '\n'
+const MAIN_ENTRY = ['worktree D:/repo', 'HEAD 1111111111111111111111111111111111111111', 'branch refs/heads/main']
+const WT_ENTRY = [`worktree ${WT}`, 'HEAD 2222222222222222222222222222222222222222', 'branch refs/heads/feat/REQ-sf-036-module-registry']
+
+/**
+ * A real scan over a stubbed tree of files (keys are fixture paths, values their text) and a stubbed
+ * `git worktree list --porcelain`. The engine resolves `D:/repo` under the plugin folder, so each path is cut at
+ * `D:/repo` and looked up whole: no suffix match, so the main vault and a worktree's vault never answer for each other.
+ */
+function treeWorld(on: On, tree: Record<string, string>, porcelain: string, mtimes: Record<string, number> = {}) {
+  const clock = mock.clock(on, { now: 10_000_000 })
+  mock.store(on)
+  const w = { worktreeRuns: 0, clock }
+  const keyOf = (e: unknown) => { const p = (e as { path: string }).path.replace(/\\/g, '/'); const i = p.indexOf('D:/repo'); return i < 0 ? null : p.slice(i).replace(/\/+$/, '') }
+  const dirs = new Map<string, Map<string, 'dir' | 'file'>>()
+  for (const file of Object.keys(tree)) {
+    const segs = file.split('/')
+    for (let i = 1; i < segs.length; i++) {
+      const dir = segs.slice(0, i).join('/')
+      if (!dirs.has(dir)) dirs.set(dir, new Map())
+      dirs.get(dir)?.set(segs[i] ?? '', i === segs.length - 1 ? 'file' : 'dir')
+    }
+  }
+  on('ui.log', async () => ({ value: undefined }) as never)
+  on('ui.status', async () => ({ value: undefined }) as never)
+  on('command.register', async () => ({ value: { command: 'flight' } }) as never)
+  on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
+  on('session.cwd', async () => ({ value: 'D:/repo' }) as never)
+  on('fs.exists', async ($, e) => { const k = keyOf(e); return { value: !!k && (k in tree || dirs.has(k)) } as never })
+  on('fs.list', async ($, e) => {
+    const k = keyOf(e)
+    return { value: [...(k ? dirs.get(k) ?? [] : [])].map(([name, kind]) => ({ kind, name })) } as never
+  })
+  on('fs.stat', async ($, e, next) => {
+    const k = keyOf(e)
+    if (k && k in tree) return { value: { kind: 'file', size: (tree[k] ?? '').length, mtimeMs: mtimes[k] ?? 1, isLink: false } } as never
+    if (k && dirs.has(k)) return { value: { kind: 'dir', size: 0, mtimeMs: 1, isLink: false } } as never
+    return next(e)
+  })
+  on('fs.read', async ($, e, next) => { const k = keyOf(e); return k && k in tree ? ({ value: tree[k] } as never) : next(e) })
+  on('process.run', async ($, e) => {
+    const argv = (e as { argv: readonly string[] }).argv
+    const list = argv.includes('worktree') && argv.includes('list') && argv.includes('--porcelain')
+    if (list) w.worktreeRuns += 1
+    return { value: { exitCode: list ? 0 : 1, stdout: list ? porcelain : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  on('turn.complete', async () => ({ text: '' }))
+  for (const [k, v] of Object.entries({ settings, trail: {}, lanes: [], layout: { height: 'band' } })) state(on, k, v)
+  return w
+}
+
+/** session.start's scan, then the rescan the worktree list queued once it came back; returns the band row's text. */
+const rowAfterScans = async ($: Parameters<TestBody>[0], w: ReturnType<typeof treeWorld>) => {
+  await started($)
+  await w.clock.settle()
+  await w.clock.advance(200)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...BAND })
+  const text = (await ui.find({ key: 'band-open' }))?.text ?? ''
+  await ui.unmount()
+  return text
+}
+
+describe('BUG-001: worktree REQs reach the deck', () => {
+  test('a REQ only in its own worktree, at its gate, is in flight and the band row picks it over a main-checkout REQ', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3, prState: 'open' }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY), { [`${WT_036}/.awaiting-approval`]: 5 })
+    const row = await rowAfterScans($, w)
+    expect(row).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+    await w.clock.advance(16_000) // the heartbeat rescans; the worktree list is not asked again inside 60 s
+    await w.clock.settle()
+    expect(w.worktreeRuns).toBe(1)
+  })
+
+  test('a stale copy of another REQ in a worktree (its state names a different worktree) is not shown; records there are ignored', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }),
+      [`${WT}/.adlc/specs/2026-12/sf/REQ-sf-020-old/pipeline-state.json`]: JSON.stringify({ currentPhase: 2, gateState: 'awaiting', worktree: 'D:/repo/.worktrees/REQ-sf-020-old', workPath: 'D:/repo/.worktrees/REQ-sf-020-old' }),
+      [`${WT}/.adlc/specs/2026-12/sf/REQ-sf-020-old/.awaiting-approval`]: MARKER_036.replace(/036-module-registry/, '020-old'),
+      [`${WT}/.adlc/specs/2026-12/sf/REQ-sf-021-done.md`]: '# REQ-sf-021 — done\n',
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    const row = await rowAfterScans($, w)
+    expect(row).toMatch(/REQ-sf-034 · implement · .*1 in flight/)
+    expect(row).not.toMatch(/REQ-sf-020|at gate/)
+  })
+
+  test('a same-id pair shows once: the active worktree copy wins over the main checkout\'s', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }),
+      'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json': JSON.stringify({ currentPhase: 1 }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY), { [`${WT_036}/.awaiting-approval`]: 5 })
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('a same-id pair whose worktree copy is no longer active keeps the main checkout\'s copy, once', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }),
+      'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json': JSON.stringify({ currentPhase: 1 }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify({ ...owned036, prState: 'merged' }),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    const row = await rowAfterScans($, w)
+    expect(row).toMatch(/2 in flight/)
+    expect(row).not.toMatch(/gate:|at gate/)
+  })
+
+  test('a prunable worktree is skipped', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+    }, porcelainOf(MAIN_ENTRY, [...WT_ENTRY, 'prunable gitdir file points to non-existent location']))
+    const row = await rowAfterScans($, w)
+    expect(row).toMatch(/REQ-sf-034 · implement · .*1 in flight/)
+    expect(row).not.toMatch(/REQ-sf-036/)
+  })
+})
+
+describe('BUG-001: the worktree list, read', () => {
+  const text = porcelainOf(
+    ['worktree /private/var/folders/x/repo', 'HEAD 1111', 'branch refs/heads/main'],
+    ['worktree /private/var/folders/x/repo/.worktrees/a', 'HEAD 2222', 'branch refs/heads/feat/a', 'locked reason here'],
+    ['worktree /tmp/b/', 'HEAD 3333', 'detached'],
+    ['worktree /tmp/c', 'HEAD 4444', 'branch refs/heads/c', 'prunable gitdir file points to non-existent location'],
+    ['worktree /srv/bare.git', 'bare'],
+  )
+  test('each block: path, branch, detached, bare, locked, prunable', () => {
+    expect(parseWorktreeList(text)).toEqual([
+      { path: '/private/var/folders/x/repo', branch: 'main', detached: false, bare: false, locked: false, prunable: false },
+      { path: '/private/var/folders/x/repo/.worktrees/a', branch: 'feat/a', detached: false, bare: false, locked: true, prunable: false },
+      { path: '/tmp/b/', branch: null, detached: true, bare: false, locked: false, prunable: false },
+      { path: '/tmp/c', branch: 'c', detached: false, bare: false, locked: false, prunable: true },
+      { path: '/srv/bare.git', branch: null, detached: false, bare: true, locked: false, prunable: false },
+    ])
+    expect(parseWorktreeList('')).toEqual([])
+    expect(parseWorktreeList('HEAD 1\nbranch refs/heads/x\n')).toEqual([]) // no `worktree` line opens no entry
+  })
+  test('the roots read: not the vault\'s checkout (/var ≡ /private/var), not prunable, not bare, trailing slash gone', () => {
+    expect(worktreeRoots(text, '/var/folders/x/repo')).toEqual(['/private/var/folders/x/repo/.worktrees/a', '/tmp/b'])
+    expect(worktreeRoots(text.replace(/\n/g, '\r\n'), '/private/var/folders/x/repo/')).toEqual(['/private/var/folders/x/repo/.worktrees/a', '/tmp/b'])
+  })
+  test('ownership: the state names that worktree, by `worktree` or `workPath`, paths compared normalised', () => {
+    expect(pathSame('/private/tmp/b/')).toBe('/tmp/b')
+    expect(pathSame('/private/tmpx/b')).toBe('/private/tmpx/b')
+    expect(ownsWorktree({ worktree: '/private/tmp/b' }, '/tmp/b/')).toBe(true)
+    expect(ownsWorktree({ workPath: 'D:\\repo\\.worktrees\\a' }, 'D:/repo/.worktrees/a')).toBe(true)
+    expect(ownsWorktree({ workPath: '/tmp/a' }, '/tmp/b')).toBe(false)
+    expect(ownsWorktree({ currentPhase: 2 }, '/tmp/b')).toBe(false)
+    expect(ownsWorktree(null, '/tmp/b')).toBe(false)
+  })
+})
+
+describe('BUG-001: the compact brief names the owning checkout', () => {
+  const r = buildReq('REQ-sf-036-module-registry', { currentPhase: 2, gateState: 'awaiting' }, true, null, 0)
+  const ask = parseMarker(`${MARKER_036}\nFiles:\n  - specs/2026-12/sf/REQ-sf-036-module-registry/architecture.md`)
+  test('a folder in the vault: `.adlc/<rel>`, as before', () => {
+    const s = compactBrief(r, undefined, ask, '/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry', '/repo/.adlc')
+    expect(s).toContain('\n  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json')
+    expect(s).toContain('\n  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/.awaiting-approval')
+    expect(s).toContain('\n  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/architecture.md')
+  })
+  test('a folder in a worktree: absolute paths under that worktree, never `.adlc/<abs>`', () => {
+    const folder = '/repo/.worktrees/REQ-sf-036-module-registry/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry'
+    const s = compactBrief(r, undefined, ask, folder, '/repo/.adlc')
+    expect(s).toContain(`\n  ${folder}/pipeline-state.json`)
+    expect(s).toContain(`\n  ${folder}/.awaiting-approval`)
+    expect(s).toContain(`\n  ${folder}/architecture.md`)
+    expect(s).not.toContain('.adlc//')
+    expect(s).not.toMatch(/\n {2}\.adlc\/\/?repo/)
   })
 })

@@ -8,7 +8,7 @@ import {
 } from '../hooks/model'
 import {
   filterItems, firstLine, hotFor, hotTail, notesFor, optionsFromDecision, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseOf,
-  recordDecisionsFor, replyFor, replyOf, inFlight, sectionOf, sprintMembers, stripOf, idOrder, flyingTarget,
+  addressFor, addressIn, openRound, recordDecisionsFor, replyFor, replyOf, inFlight, sectionOf, sprintMembers, stripOf, idOrder, flyingTarget,
 } from '../hooks/vault'
 import { planVsActual, summaryGaps } from '../hooks/evidence'
 
@@ -224,7 +224,7 @@ describe('model', () => {
 
   test('approve-like: a plain approve (or approve, reject ADR-NNN), nothing after it', () => {
     for (const l of ['approve', 'Approve', '  approve ', 'approve, reject ADR-002', 'approve,  Reject adr-014',
-      'approve\n\n[flightdeck] pane', 'approve, reject ADR-002\n\n[flightdeck] viewed 3/4 files']) expect(isApproveLike(l)).toBe(true)
+      'approve\n\n[flightdeck] pane', 'approve\n\n[flightdeck] REQ-042 · implement gate · round 1 · viewed 1/2 files', 'approve, reject ADR-002\n\n[flightdeck] viewed 3/4 files']) expect(isApproveLike(l)).toBe(true)
     for (const l of ['approved', 'approves', 'revise <what>', 'fix all', 'fix <ids|all-major>', 'abort', 'merged', '', 'not approve']) expect(isApproveLike(l)).toBe(false)
     // A note after the approve is rework the next phase needs its context for: not approve-like.
     for (const l of ['approve, but rename X first', 'approve — looks right', 'approve. also tighten AC2', 'approve, reject ADR-002 and rename X',
@@ -758,13 +758,16 @@ describe('0.6.0', () => {
     expect(paren.find(o => o.label.startsWith('fix <'))?.needsArg).toBe(true)
   })
 
-  test('reply text: trailer at implement and review only, pane elsewhere, an argument substituted for <ids>', () => {
+  test('reply text: the address on every reply, the viewed count at implement and review only, pane elsewhere, an argument substituted for <ids>', () => {
     const [approve, , fixIds] = parseMarker(MARKER).options
-    expect(replyFor(approve!, null, 3, { n: 1, m: 2 })).toBe('approve\n\n[flightdeck] viewed 1/2 files')
-    expect(replyFor(approve!, null, 2, { n: 1, m: 2 })).toBe('approve\n\n[flightdeck] pane')
-    expect(replyFor(approve!, null, 4, { n: 0, m: 0 })).toBe('approve\n\n[flightdeck] pane')
-    expect(replyFor(fixIds!, 'C1,M1', 4, { n: 4, m: 7 })).toBe('fix C1,M1\n\n[flightdeck] viewed 4/7 files')
-    expect(replyOf(replyFor(fixIds!, 'C1,M1', 4, { n: 4, m: 7 }), parseMarker(MARKER).options)).toEqual({ decision: 'fix', note: 'C1,M1', viewed: '4/7' })
+    const to = (gate: string, round = 1) => ({ id: 'REQ-042', gate, round })
+    expect(replyFor(approve!, null, 3, { n: 1, m: 2 }, to('implement'))).toBe('approve\n\n[flightdeck] REQ-042 · implement gate · round 1 · viewed 1/2 files')
+    expect(replyFor(approve!, null, 2, { n: 1, m: 2 }, to('architect'))).toBe('approve\n\n[flightdeck] REQ-042 · architect gate · round 1 · pane')
+    expect(replyFor(approve!, null, 4, { n: 0, m: 0 }, to('verify'))).toBe('approve\n\n[flightdeck] REQ-042 · verify gate · round 1 · pane')
+    const sent = replyFor(fixIds!, 'C1,M1', 4, { n: 4, m: 7 }, to('verify', 2))
+    expect(sent).toBe('fix C1,M1\n\n[flightdeck] REQ-042 · verify gate · round 2 · viewed 4/7 files')
+    expect(replyOf(sent, parseMarker(MARKER).options)).toEqual({ decision: 'fix', note: 'C1,M1', viewed: '4/7' })
+    expect(addressIn(sent)).toEqual(to('verify', 2))
   })
 
   test('pane at a gate: an option button submits as the user, once', async ($, on) => {
@@ -776,7 +779,7 @@ describe('0.6.0', () => {
     expect(await ui.find({ type: 'Text', text: /1 of 2 changed files not viewed/ })).toBeDefined()
     await ui.press({ key: 'opt-approve' })
     await settle(() => sent.length > 0)
-    expect(sent).toEqual([{ text: 'approve\n\n[flightdeck] viewed 1/2 files', asUser: true }])
+    expect(sent).toEqual([{ text: 'approve\n\n[flightdeck] REQ-042 · implement gate · round 1 · viewed 1/2 files', asUser: true }])
     // One press, one reply: the gate now reads sent, and its options are gone until the next gate.
     expect(await ui.find({ type: 'Text', text: /Sent to Claude/ })).toBeDefined()
     expect(await ui.find({ key: 'opt-approve' })).toBeUndefined()
@@ -860,12 +863,74 @@ const AUTO_MARKER = [
 ].join('\n')
 const typedAt = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as never // a prompt as the person types it
 
+describe('0.12.2: the address', () => {
+  const r = buildReq('REQ-sf-033-gate-turn', { currentPhase: 4, gateState: 'awaiting' }, true, 0, 0)
+
+  test('the trailer: an old one reads as before, a new one gives its address; words after it are not a trailer', () => {
+    expect(addressIn('approve\n\n[flightdeck] viewed 4/7 files')).toBeNull()
+    expect(addressIn('approve\n\n[flightdeck] pane')).toBeNull()
+    expect(addressIn('approve')).toBeNull()
+    expect(addressIn('approve\n\n[flightdeck] BUG-7 · ship gate · round 3 · pane')).toEqual({ id: 'BUG-7', gate: 'ship', round: 3 })
+    expect(addressIn('approve\n\n[flightdeck] BUG-7 · ship gate · round 3 · pane\nand more')).toBeNull()
+    expect(replyOf('revise: tighten AC2\n\n[flightdeck] BUG-7 · verify gate · round 1 · viewed 1/1 file', [])).toEqual({ decision: 'revise', note: 'tighten AC2', viewed: '1/1' })
+    expect(isApproveLike('approve\n\n[flightdeck] BUG-7 · plan gate · round 1 · pane', 'typed')).toBe(true)
+  })
+
+  test('the gate is the marker\'s, then pipeline-state\'s while it is open, then the phase\'s', () => {
+    expect(addressFor(r, parseMarker('Phase: verify'), null, [])).toEqual({ id: 'REQ-sf-033', gate: 'verify', round: 1 })
+    expect(addressFor(r, parseMarker('Ask: x'), { currentPhaseGate: 'verify', gateState: 'awaiting' }, [])).toEqual({ id: 'REQ-sf-033', gate: 'verify', round: 1 })
+    expect(addressFor(r, undefined, { currentPhaseGate: 'implement', gateState: 'cleared' }, [])).toEqual({ id: 'REQ-sf-033', gate: 'review', round: 1 })
+    expect(addressFor(r, parseMarker('Phase: 4 — verify'), null, []).gate).toBe('review') // never a name the trailer cannot hold
+  })
+
+  test('the round: the answered rounds plus one; asks and an open round do not count', () => {
+    expect(openRound([])).toBe(1)
+    expect(openRound([{ decision: 'predict' }, { decision: 'fix all' }, { decision: 'summary' }, { decision: '' }, {}])).toBe(2)
+  })
+
+  test('sprint: pressing approve on one member names that member, its gate and its round, not the one this session flies', async ($, on) => {
+    const deck: FlightDeck = { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: [buildReq('REQ-042-payment-retries', { currentPhase: 3, gateState: 'awaiting' }, true, 0, 0), r] }
+    atGate(on, {
+      deck, focus: undefined, view: { req: 'REQ-sf-033', tab: 4, sub: { kind: 'page' }, home: false },
+      strip: stripOf(deck.reqs, [{ id: 'REQ-042', sprint: 'S1' }, { id: 'REQ-sf-033', sprint: 'S1' }], () => null),
+      trail: { 'REQ-sf-033': { review: { rounds: [{ at: 0, decision: 'fix all', note: '' }], runs: [], card: null } } },
+      gate: { 'REQ-042': parseMarker(IMPLEMENT_MARKER), 'REQ-sf-033': parseMarker('Phase: verify\nREQ: REQ-sf-033-gate-turn\nAsk: ok?\nOptions:\n  - approve — on to wrapup') },
+    })
+    const sent: string[] = []
+    on('prompt.submit', async ($, e) => { sent.push(e.text); return { text: e.text } })
+    const ui = await mountPane($, 'terminal')
+    expect(await ui.find({ type: 'Text', text: /awaiting — review · round 2/ })).toBeDefined()
+    await ui.press({ key: 'opt-approve' })
+    await settle(() => sent.length > 0)
+    expect(sent).toEqual(['approve\n\n[flightdeck] REQ-sf-033 · verify gate · round 2 · pane'])
+    await ui.unmount()
+  })
+
+  test('a finished reply from the box is recorded for the item it names, not for one its words mention or the one flown', async ($, on) => {
+    const deck: FlightDeck = { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: [buildReq('REQ-042-payment-retries', { currentPhase: 3, gateState: 'awaiting' }, true, 0, 0), r] }
+    atGate(on, { deck, focus: undefined, trail: undefined }) // focus is real state: the reply moves it, and a stub's version never moves
+    const trails: FlightTrail[] = []
+    on('state.set', async ($, e, next) => { const { key, value } = e as { key: string; value: unknown }; if (key === 'trail') trails.push(value as FlightTrail); return next(e) })
+    on('prompt.submit', async ($, e) => ({ text: e.text }))
+    await $.prompt.submit(typedAt('where is REQ-042 at?')) // this session flies REQ-042; names no option, so no round
+    await $.prompt.submit(typedAt('revise do it as REQ-042 does\n\n[flightdeck] REQ-sf-033 · verify gate · round 1 · pane'))
+    await settle(() => trails.length > 0)
+    expect(trails.at(-1)?.['REQ-sf-033']?.review?.rounds.map(x => `${x.decision}:${x.note}:${x.via}`)).toEqual(['revise:do it as REQ-042 does:pane'])
+    expect(trails.at(-1)?.['REQ-042']).toBeUndefined()
+    const n = trails.length
+    await $.prompt.submit(typedAt('approve\n\n[flightdeck] REQ-999 · spec gate · round 1 · pane')) // no such gate here: no one else's round
+    await settle(() => false)
+    expect(trails.length).toBe(n)
+  })
+})
+
 describe('auto compact', () => {
   /** A gate with auto compact on: records every call the flow makes, in order. */
   const autoGate = ($: Parameters<TestBody>[0], on: On, auto: 'off' | 'approve' | 'past' = 'approve', pct = 40, extra: Partial<Record<Key, unknown>> = {}) => {
     atGate(on, { settings: { ...settings, autoCompact: auto }, gate: { 'REQ-042': parseMarker(AUTO_MARKER) }, trail: undefined, ...extra })
     const log: string[] = []
     const fills: string[] = []
+    const sent: string[] = [] // the mod's own sends, whole
     const toasts: string[] = []
     const trails: unknown[] = []
     const layouts: { compactFirst?: boolean }[] = []
@@ -893,7 +958,7 @@ describe('auto compact', () => {
     })
     on('prompt.submit', async ($, e) => {
       if (failSend && e.origin.kind === 'plugin') throw new Error('engine refused')
-      if (e.origin.kind === 'plugin') await beforeSend()
+      if (e.origin.kind === 'plugin') { await beforeSend(); sent.push(e.text) }
       log.push(`submit:${e.origin.kind === 'plugin' && e.origin.asUser === true ? 'plugin' : e.origin.kind}:${e.text.split('\n')[0]}`)
       return { text: e.text }
     })
@@ -907,7 +972,7 @@ describe('auto compact', () => {
     })
     const rounds = () => ((trails.at(-1) as FlightTrail | undefined)?.['REQ-042']?.['implement']?.rounds ?? []).map(r => `${r.decision}:${r.via}`)
     return {
-      log, fills, toasts, rounds, layouts,
+      log, fills, sent, toasts, rounds, layouts,
       setCompact: (c: typeof compact) => { compact = c },
       setFailSend: (f: boolean) => { failSend = f },
       refuseTimeout: () => { refuseTimeout = true },
@@ -956,6 +1021,7 @@ describe('auto compact', () => {
     expect(g.log).toEqual(['compact', 'submit:plugin:approve'])
     await settle(() => g.rounds().length > 0)
     expect(g.rounds()).toEqual(['approve:typed']) // typed, though the mod resent it
+    expect(g.sent).toEqual(['approve\n\n[flightdeck] REQ-042 · implement gate · round 1 · viewed 1/2 files']) // the address, as every reply the mod sends
   })
 
   test('typed revise and fix all: no hold, no compaction, recorded as typed', async ($, on) => {
@@ -1931,10 +1997,11 @@ describe('0.11.0 story: model', () => {
     expect(parseQa('Quite a line → not a question')).toBeNull()
   })
 
-  test('phaseLine: predict unsure is its own word; a skip is skipped', () => {
-    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'unsure' }, { decision: 'approve', note: '' }] })).toBe('approve · 1 round · predict unsure')
-    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'skip' }] })).toBe('predict skipped')
-    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'RetryPolicy.cs' }] })).toBe('predict answered')
+  test('phaseLine: an old predict round is neither counted nor named; an old summary round is', () => {
+    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'unsure' }, { decision: 'approve', note: '' }] })).toBe('approve · 1 round')
+    expect(phaseLine({ n: 2, state: 'done', rounds: [{ decision: 'predict', note: 'RetryPolicy.cs' }] })).toBe('cleared')
+    expect(phaseLine({ n: 5, state: 'done', rounds: [{ decision: 'summary', note: 'skip' }] })).toBe('summary skipped')
+    expect(phaseLine({ n: 5, state: 'done', rounds: [{ decision: 'summary', note: 'I changed it' }] })).toBe('summary answered')
   })
 
   test('a debrief round is not a gate round: not counted on the GATE line, not in the phase line', () => {
@@ -2222,31 +2289,29 @@ describe('0.11.0 story: the gate page', () => {
     await ui.unmount()
   })
 
-  for (const [note, text] of [['unsure', /^couldn’t guess yet$/], ['skip', /^skipped — straight to the design$/], ['RetryPolicy.cs and Startup.cs', /^RetryPolicy\.cs and Startup\.cs$/]] as const) test(`YOU SAID: ${note} → ${text.source}`, async ($, on) => {
-    {
-      const t: FlightTrail = { 'REQ-042': { architect: { rounds: [{ at: 0, decision: 'predict', note }, { at: 1, decision: 'approve', note: '' }], runs: [], card: null } } }
-      const ui = await debriefAt($, on, 120, { md: null, trail: t, view: { ...shipView, tab: 2 } })
-      expect(await ui.find({ type: 'Text', text })).toBeDefined()
-      await ui.unmount()
-    }
+  for (const cols of [120, 100, 80]) test(`architect at ${cols}: CLAUDE FOUND alone, no YOU SAID, whatever an old predict round says`, async ($, on) => {
+    const t: FlightTrail = { 'REQ-042': { architect: { rounds: [{ at: 0, decision: 'predict', note: 'RetryPolicy.cs and Startup.cs' }, { at: 1, decision: 'approve', note: '' }], runs: [], card: null } } }
+    const ui = await debriefAt($, on, cols, { md: null, trail: t, view: { ...shipView, tab: 2 } })
+    const text = order(await ui.drawn()).join('\n')
+    expect(text).toMatch(/CLAUDE FOUND/)
+    expect(text).not.toMatch(/YOU SAID|RetryPolicy\.cs and Startup\.cs|nothing captured|predict/)
+    await ui.unmount()
   })
 
-  for (const cols of [120, 100]) test(`architect at ${cols}: YOU SAID beside CLAUDE FOUND from 110 columns, stacked below`, async ($, on) => {
-    {
-      const ui = await debriefAt($, on, cols, { md: null, view: { ...shipView, tab: 2 } })
-      const seq = order(await ui.drawn())
-      expect(seq.some(s => /^YOU SAID/.test(s))).toBe(true)
-      expect(!!(await ui.find({ key: 'fold-you-said' })) || seq.some(s => /^CLAUDE FOUND/.test(s))).toBe(true)
-      const drawn = await ui.drawn()
-      const rowHas = (n: unknown): boolean => {
-        const x = n as Node
-        if (!x || typeof x !== 'object') return false
-        if (x.type === 'Box' && x.props?.flexDirection === 'row' && /YOU SAID/.test(textOf(x)) && /CLAUDE FOUND/.test(textOf(x))) return true
-        return kidsOf(x).some(rowHas)
-      }
-      expect(rowHas(drawn)).toBe(cols >= 110)
-      await ui.unmount()
-    }
+  for (const cols of [120, 100] as const) test(`ship at ${cols}, no old summary round: SAY IT TO YOUR LEAD is a section like the others, nothing asks for a summary`, async ($, on) => {
+    const ui = await debriefAt($, on, cols, { trail: {}, view: { ...shipView, story: { key: 'REQ-042:ship', open: ['SAY IT TO YOUR LEAD'] } } })
+    const text = order(await ui.drawn()).join('\n')
+    expect(text).toMatch(cols === 120 ? /SAY IT TO YOUR LEAD/ : /SAY IT/)
+    expect(await ui.find({ type: 'Text', text: /^"I added a debrief\."$/ })).toBeDefined()
+    expect(text).not.toMatch(/YOUR SUMMARY|no summary|not mentioned|names \d+ of/)
+    if (cols === 120) expect(await ui.find({ type: 'Text', text: /^ │ $/ })).toBeUndefined() // no second column
+    await ui.unmount()
+  })
+
+  test('ship below 110, no old summary round: the folded SAY IT row counts its lines and says nothing about yours', async ($, on) => {
+    const ui = await debriefAt($, on, 100, { trail: {} })
+    expect((await ui.find({ key: 'story-say-it-to-your-lead' }))?.text).toMatch(/^SAY IT +1 line for your lead +›$/)
+    await ui.unmount()
   })
 })
 
@@ -2318,34 +2383,24 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
     await ui.unmount()
   })
 
-  test('YOU SAID reads the vault trail (pipeline-state phases), not only the mod\'s own store', async ($, on) => {
+  test('the round comes from the vault trail: asks and the open round the hook wrote do not count; the GATE line and the reply agree', async ($, on) => {
     const { clock } = scanned(on, {
-      st: { currentPhase: 3, gateState: 'awaiting', phases: { 2: { gates: [{ at: '2026-11-08T10:00Z', decision: 'predict', note: 'the retry policy and its tests' }, { at: '2026-11-08T10:05Z', decision: 'approve', note: '' }] } } },
-      md: null, view: { ...shipView, tab: 2 }, run: () => no,
+      st: { currentPhase: 4, currentPhaseGate: 'verify', gateState: 'awaiting', phases: { 4: { gates: [
+        { at: '2026-11-08T10:00Z', decision: 'fix all', note: '' }, { at: '2026-11-08T10:01Z', decision: 'debrief', note: 'skip' }, { at: '2026-11-08T10:05Z' },
+      ] } } },
+      md: null, view: { ...shipView, tab: 4 }, run: () => no, extra: { [`${FOLDER}/.awaiting-approval`]: 'Phase: verify\nREQ: REQ-042-payment-retries\nAsk: Fix?\nOptions:\n  - fix all — I fix them\n  - approve — on to wrapup' },
     })
+    const sent: string[] = []
+    on('prompt.submit', async ($, e) => { sent.push(e.text); return { text: e.text } })
     await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
     await clock.settle()
     const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
-    expect(await ui.find({ type: 'Text', text: /^the retry policy and its tests$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /predict answered/ })).toBeDefined() // the architect tab's status line
+    expect(await ui.find({ type: 'Text', text: /awaiting — review · round 2/ })).toBeDefined()
+    await ui.press({ key: 'opt-approve' })
+    await clock.settle()
+    expect(sent).toEqual(['approve\n\n[flightdeck] REQ-042 · verify gate · round 2 · pane'])
     await ui.unmount()
   })
-
-  for (const [note, text, word] of [['unsure', /^couldn’t guess yet$/, /predict unsure/], ['skip', /^skipped — straight to the design$/, /predict skipped/]] as const) {
-    test(`YOU SAID ${note}, from the vault trail (phases[2].gates), the mod's own store empty`, async ($, on) => {
-      const { clock } = scanned(on, {
-        st: { currentPhase: 3, gateState: 'awaiting', phases: { 2: { gates: [{ at: '2026-11-08T10:00Z', decision: 'predict', note }, { at: '2026-11-08T10:05Z', decision: 'approve', note: '' }] } } },
-        md: null, view: { ...shipView, tab: 2 }, run: () => no,
-      })
-      await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
-      await clock.settle()
-      const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
-      expect(await ui.find({ type: 'Text', text })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: word })).toBeDefined()
-      await ui.unmount()
-    })
-  }
-
   test('a gate with a story opens the band at max, once per gate round: the reader\'s shrink to open then holds (REVIEW-2 #3)', async ($, on) => {
     const { clock } = scanned(on, {
       st: { currentPhase: 5, gateState: 'awaiting' }, md: storyAt('ship'), view: null, run: () => no, layout: null,

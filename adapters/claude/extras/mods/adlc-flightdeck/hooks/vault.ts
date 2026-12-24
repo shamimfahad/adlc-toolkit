@@ -11,14 +11,14 @@ const ALIASES: Record<'req' | 'bug', string[][]> = {
     ['architect', 'work-path-set', 'adr-accepted', 'adr-proposed', 'task-plan-cleared'],
     ['implement', 'task'],
     ['review', 'verify'],
-    ['ship', 'wrapup', 'wrap-up', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha', 'knowledge-retracted'],
+    ['ship', 'wrapup', 'wrap-up', 'req-shipped', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha', 'knowledge-retracted'],
   ],
   bug: [
     ['report', 'bug-created', 'bug-reported'],
     ['plan', 'investigate', 'investigation'],
     ['fix', 'task'],
     ['verify', 'review'],
-    ['ship', 'wrapup', 'wrap-up', 'bug-merged', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha'],
+    ['ship', 'wrapup', 'wrap-up', 'bug-shipped', 'req-shipped', 'bug-merged', 'req-merged', 'req-ready-to-merge', 'req-cleaned', 'req-archived', 'lesson', 'gotcha'],
   ],
 }
 
@@ -176,6 +176,54 @@ export function partsOf(rel: string): { month: string | null; author: string | n
   return { month, author, archived }
 }
 
+// ---------- worktrees (BUG-001) ----------
+
+/** One entry of `git worktree list --porcelain`. */
+export type WorktreeEntry = { path: string; branch: string | null; detached: boolean; bare: boolean; locked: boolean; prunable: boolean }
+
+/** A path as compared: forward slashes, no trailing slash, macOS's `/private/var` and `/private/tmp` as `/var` and `/tmp` (G15). */
+export const pathSame = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private\/(var|tmp)(?=\/|$)/, '/$1')
+
+/** `git worktree list --porcelain`: blocks split by a blank line, each opened by `worktree <path>`. Unknown lines are skipped. */
+export function parseWorktreeList(text: string): WorktreeEntry[] {
+  const out: WorktreeEntry[] = []
+  let cur: WorktreeEntry | null = null
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (!line.trim()) { cur = null; continue }
+    const sp = line.indexOf(' ')
+    const key = sp < 0 ? line : line.slice(0, sp)
+    const val = sp < 0 ? '' : line.slice(sp + 1)
+    if (key === 'worktree') {
+      cur = { path: val, branch: null, detached: false, bare: false, locked: false, prunable: false }
+      out.push(cur)
+    } else if (!cur) continue
+    else if (key === 'branch') cur.branch = val.replace(/^refs\/heads\//, '')
+    else if (key === 'detached') cur.detached = true
+    else if (key === 'bare') cur.bare = true
+    else if (key === 'locked') cur.locked = true
+    else if (key === 'prunable') cur.prunable = true
+  }
+  return out
+}
+
+/** The worktrees whose own vault the scan also reads: not bare, not prunable, not `home` (the vault's checkout); once each. */
+export function worktreeRoots(text: string, home: string): string[] {
+  const seen = new Set([pathSame(home)])
+  const out: string[] = []
+  for (const w of parseWorktreeList(text)) {
+    const key = pathSame(w.path)
+    if (w.bare || w.prunable || !key || seen.has(key)) continue
+    seen.add(key)
+    out.push(w.path.replace(/\\/g, '/').replace(/\/+$/, ''))
+  }
+  return out
+}
+
+/** A worktree's copy of a REQ folder is that REQ's own only when its state names the worktree (`worktree` or `workPath`). */
+export const ownsWorktree = (st: PipelineState | null | undefined, root: string): boolean =>
+  !!st && [st.worktree, st.workPath].some(p => typeof p === 'string' && p !== '' && pathSame(p) === pathSame(root))
+
 /** History rows, newest first, filtered the way the Settings tab asks. */
 export function filterItems(items: FlightItem[], mode: 'all' | 'flying' | 'done', author: string | null, text: string): FlightItem[] {
   const q = text.trim().toLowerCase()
@@ -278,9 +326,8 @@ const STANDARD: Record<string, string[]> = {
     'abort — halt this bug',
   ],
   ship: [
-    'approve — gate cleared; run the merge checklist',
+    'approve — the run ends here; run the merge checklist: commit, open the PR',
     'revise <what> — adjust the PR draft or the vault updates',
-    'merged — after you merge: finalize state and log it to hot.md',
     'abort — halt without merging',
   ],
 }
@@ -294,28 +341,48 @@ export function standardOptions(phase: string, myRead: string): GateOption[] {
   return recommend(lines.map(optionOf).filter((o): o is GateOption => o !== null), myRead)
 }
 
-/** The cockpit's trailer on a reply it sent: the viewed count at implement and review, `pane` elsewhere. */
-export const REPLY_TRAILER = /\s*\[flightdeck\](?: viewed (\d{1,3})\/(\d{1,3}) files?| pane)\s*$/
-export const trailerFor = (phase: number, v: { n: number; m: number } | null) =>
-  (phase === 3 || phase === 4) && v && v.m > 0 ? `\n\n[flightdeck] viewed ${v.n}/${v.m} files` : '\n\n[flightdeck] pane'
-
-/** The text the pane submits for an option: the label (an argument the
- *  user typed substituted for its <…>), then the viewed trailer at
- *  implement and review when files changed. */
-export function replyFor(o: GateOption, arg: string | null, phase: number, v: { n: number; m: number } | null): string {
-  const a = (arg ?? '').trim()
-  const text = o.needsArg ? (a ? o.label.replace(/<[^>]*>/, a) : optionHead(o.label)) : o.label
-  return `${text.replace(/\s+/g, ' ').trim()}${trailerFor(phase, v)}`
+/** What a reply answers: the item, its open gate (the marker's `Phase:`, so review's is `verify`) and the round. */
+export type GateAddress = { id: string; gate: string; round: number }
+/** The round an open gate is on, as its GATE line says it: the rounds already answered, plus one. An ask, or a round the trail hook opened that has no answer yet, is not one. */
+export const openRound = (rounds: readonly { decision?: string }[]): number =>
+  Math.min(999, rounds.filter(r => !!r.decision && isGateRound({ decision: r.decision })).length + 1)
+/** The address of a REQ's open gate: the marker's name for it, else pipeline-state's while that gate is not cleared, else the phase's own. */
+export function addressFor(r: FlightReq, ask: GateAsk | undefined, st: PipelineState | null | undefined, rounds: readonly { decision?: string }[]): GateAddress {
+  const named = [ask?.phase, st?.gateState === 'cleared' ? undefined : st?.currentPhaseGate, r.phaseName]
+    .map(s => (s ?? '').trim().toLowerCase()).find(s => /^[a-z][a-z-]*$/.test(s))
+  return { id: r.id, gate: named ?? 'gate', round: openRound(rounds) }
 }
 
-/** The words a gate understands when the marker lists no options (a 1.11 toolkit, a gate never captured here). */
+/**
+ * The cockpit's trailer on a reply it sent: the address, then the viewed count at implement and review, `pane`
+ * elsewhere. Groups: id, gate, round, n, m. An older mod's trailer has no address and still reads. The trail hook
+ * keeps its own copy (`TRAILER` in core/extras/claude/hooks/adlc-trail.mjs).
+ */
+export const REPLY_TRAILER = /\s*\[flightdeck\](?: (\S+) · ([a-z][a-z-]*) gate · round (\d{1,3}) ·)? (?:viewed (\d{1,3})\/(\d{1,3}) files?|pane)\s*$/
+export const trailerFor = (phase: number, v: { n: number; m: number } | null, at: GateAddress) =>
+  `\n\n[flightdeck] ${at.id} · ${at.gate} gate · round ${at.round} · ${(phase === 3 || phase === 4) && v && v.m > 0 && v.m < 1000 ? `viewed ${v.n}/${v.m} files` : 'pane'}`
+/** The address a reply carries, or null: typed, or sent by an older mod. */
+export function addressIn(text: string): GateAddress | null {
+  const t = REPLY_TRAILER.exec(text)
+  return t?.[1] ? { id: t[1], gate: t[2] ?? '', round: Number(t[3]) } : null
+}
+
+/** The text the pane submits for an option: the label (an argument the
+ *  user typed substituted for its <…>), then the addressed trailer. */
+export function replyFor(o: GateOption, arg: string | null, phase: number, v: { n: number; m: number } | null, at: GateAddress): string {
+  const a = (arg ?? '').trim()
+  const text = o.needsArg ? (a ? o.label.replace(/<[^>]*>/, a) : optionHead(o.label)) : o.label
+  return `${text.replace(/\s+/g, ' ').trim()}${trailerFor(phase, v, at)}`
+}
+
+/** The words a gate understands when the marker lists no options (a 1.11 toolkit, a gate never captured here; `merged` is an older toolkit's). */
 const VERBS = ['approve', 'fix all', 'fix', 'revise', 'abort', 'merged', 'reframe', 'escalate', 'skip']
 
 /** A user turn → { decision, note, viewed } — the first word or two that
  *  name an option, the rest as the note, the trailer lifted out. */
 export function replyOf(text: string, options: GateOption[]): { decision: string; note: string; viewed: string | null } {
   const t = REPLY_TRAILER.exec(text)
-  const viewed = t && t[1] ? `${t[1]}/${t[2]}` : null
+  const viewed = t && t[4] ? `${t[4]}/${t[5]}` : null
   const body = text.replace(REPLY_TRAILER, '').trim()
   const low = body.toLowerCase()
   const heads = [...new Set([...options.map(o => optionHead(o.label)), ...(options.length ? [] : VERBS)])].filter(Boolean).sort((a, b) => b.length - a.length)
@@ -388,7 +455,7 @@ export function sprintMembers(json: string): { id: string; sprint: string }[] {
 }
 
 /**
- * Which REQs are in flight: started (past phase 0) and not merged or aborted (the deck holds only those), and
+ * Which REQs are in flight: started (past phase 0) and not shipped, merged or aborted (the deck holds only those), and
  * either not yet at their last phase or waiting at a gate. 0.8.1: a REQ waiting at the ship gate is in flight —
  * it is the one gate left to answer; 0.7.0 dropped it, and with it the band. A REQ at ship with no marker, or
  * one that has not begun, is history.
@@ -400,7 +467,7 @@ export function inFlight(reqs: readonly FlightReq[]): FlightReq[] {
 /**
  * One row of the narrow list home: the gate state, the last round's decision and how many
  * rounds, findings that need a call at review, the viewed count at implement and review,
- * whether the predict (architect) or summary (ship) ask was answered (predict: or `unsure`), and the wait.
+ * whether an older toolkit's summary ask (ship) was answered, and the wait.
  */
 export function phaseLine(c: {
   n: number
@@ -418,9 +485,8 @@ export function phaseLine(c: {
   if (c.n === 4 && c.needCall) parts.push(`${c.needCall} need${c.needCall > 1 ? '' : 's'} a call`)
   if (last && c.state !== 'gate') parts.push(`${last.decision} · ${gates.length} round${gates.length > 1 ? 's' : ''}`)
   else if (last) parts.push(`last: ${last.decision}`)
-  const ask = c.n === 2 ? c.rounds.find(r => r.decision === 'predict') : c.n === 5 ? c.rounds.find(r => r.decision === 'summary') : undefined
-  // 1.15: `unsure` ("not sure — I can't guess yet") is kept apart from a skip, so stats can tell the two apart.
-  if (ask) parts.push(`${c.n === 2 ? 'predict' : 'summary'} ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : c.n === 2 && /^unsure\b/i.test(ask.note) ? 'unsure' : 'answered'}`)
+  const ask = c.n === 5 ? c.rounds.find(r => r.decision === 'summary') : undefined
+  if (ask) parts.push(`summary ${!ask.note || /^skip\b/i.test(ask.note) ? 'skipped' : 'answered'}`)
   if ((c.n === 3 || c.n === 4) && c.viewed && c.viewed.m > 0) parts.push(`viewed ${c.viewed.n}/${c.viewed.m}`)
   if (c.state === 'gate' && c.waiting) parts.push(`waiting ${c.waiting}`)
   if (!parts.length) parts.push(c.state === 'todo' ? '' : c.state === 'now' ? 'in progress' : c.state === 'gate' ? 'at the gate' : 'cleared')
@@ -431,7 +497,14 @@ const SKILL_OF: Record<number, string> = { 1: 'spec', 2: 'architect', 3: 'implem
 
 /** The instructions the cockpit hands `$.session.compact` at a gate: what to keep, what is on disk, what to re-read. ≤1,200 characters. */
 export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: GateAsk | undefined, folder: string | undefined, vault: string | null, digestIds: readonly string[] = []): string {
-  const rel = folder && vault && folder.startsWith(vault) ? folder.slice(vault.length).replace(/^\/+/, '') : (folder ?? r.id)
+  const inside = !!folder && !!vault && folder.startsWith(vault)
+  const rel = folder && vault && inside ? folder.slice(vault.length).replace(/^\/+/, '') : (folder ?? r.id)
+  // BUG-001: a folder outside this vault (a REQ's own worktree) is named by its absolute path, and so are the marker's
+  // vault files, under that worktree's checkout: `.adlc/<rel>` would send a resumed session to the main checkout's copy.
+  const outside = folder && vault && !inside ? folder : null
+  const at = outside ?? `.adlc/${rel}`
+  const cut = outside ? outside.lastIndexOf('/.adlc/') : -1
+  const root = outside && cut > 0 ? `${outside.slice(0, cut)}/` : ''
   const skill = r.kind === 'bug' ? 'bugfix' : SKILL_OF[r.phase] ?? 'proceed'
   const vp = st?.phases?.[String(r.phase)]
   const open = (st?.phases?.['4']?.findings ?? []).filter(f => f.id && f.decision !== 'accept').map(f => f.id as string)
@@ -439,7 +512,7 @@ export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: G
   const tasks = Object.entries(st?.taskStatus ?? {}).sort(([a], [b]) => a.localeCompare(b)).slice(0, 12).map(([k, v]) => `${k} ${v}`)
   const words = (vp?.gates ?? []).map(g => g.note ?? '').filter(Boolean).slice(-3).map(n => `“${n.slice(0, 80)}”`)
   const since = r.waitingSince != null ? ` waiting since ${timeOf(r.waitingSince)}` : ''
-  const files = (ask?.files ?? []).slice(0, 4).map(f => `  ${f.startsWith('.adlc/') ? f : `.adlc/${f}`}`)
+  const files = (ask?.files ?? []).slice(0, 4).map(f => `  ${root}${f.startsWith('.adlc/') ? f : `.adlc/${f}`}`)
   const lines = [
     `ADLC gate compaction. Resuming ${r.id} (${rel}) at phase ${r.phase} ${r.phaseName}, gate ${st?.currentPhaseGate ?? r.phaseName},${since}. The vault is the record; the summary is not.`,
     `Keep verbatim: the gate's options and MY READ; open finding ids (${ids.join(', ') || 'none'}); the task list and status (${tasks.join(', ') || 'none'}); the user's own words from this phase's rounds${words.length ? ` (${words.join(' ')})` : ''}.`,
@@ -447,8 +520,8 @@ export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: G
     'After compaction, re-read in full before acting:',
     `  $TOOLKIT_PATH/core/skills/${skill}.md`,
     '  $TOOLKIT_PATH/core/GATE-PROTOCOL.md',
-    `  .adlc/${rel}/pipeline-state.json`,
-    `  .adlc/${rel}/.awaiting-approval`,
+    `  ${at}/pipeline-state.json`,
+    `  ${at}/.awaiting-approval`,
     ...files,
   ]
   let s = lines.join('\n')

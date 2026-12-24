@@ -136,6 +136,16 @@ selected one always among them, then `+n more ▾`, which opens the whole list �
 ID, the one shown marked `▸`, scrolled into view; a row opens that REQ's phases. Settings → *show all
 unshipped* puts every unshipped REQ back on the strip.
 
+**REQs in their own worktree (0.12.1).** In worktree mode a REQ's folder lives in its worktree's own
+`.adlc/`, not the main checkout's. The mod asks `git worktree list` from the vault's checkout at most once
+a minute, off the scan (a changed list rescans), and reads each worktree's `specs/` and `bugs/` too. It
+takes a folder from a worktree only when that folder's `pipeline-state.json` names the worktree
+(`worktree` or `workPath`): each worktree also holds its branch's old copies of other REQs, and those are
+never shown; nor are records there. Bare and prunable worktrees are skipped. When the main checkout has
+the same REQ, one entry shows: the worktree's while its state is active, else the main checkout's. A
+session opened inside a worktree still sees only that worktree's vault, and `ui aside` must be run from
+the worktree.
+
 ## The cockpit: `/flight`
 
 `/flight` (or `/flight REQ-079`) opens the flightdeck on that REQ's live phase; `/flight max` at

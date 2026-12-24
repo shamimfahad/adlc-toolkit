@@ -437,7 +437,7 @@ export function summaryGaps(summary: string, rows: PlanRow[]): { mentioned: stri
 
 // ---------- the trail's 1.11.1 rounds ----------
 
-/** The prediction (`--decision predict`) and the review summary (`--decision summary`) among a phase's rounds. */
+/** An older toolkit's ask among a phase's rounds: its answer (the review summary, `--decision summary`), or null. */
 export function roundOf(rounds: readonly { decision: string; note: string }[], kind: AskDecision): string | null {
   const r = rounds.find(x => x.decision === kind)
   return r?.note?.trim() || null
@@ -498,7 +498,3 @@ export const asFuelRow = (v: unknown): FuelRow =>
   typeof v === 'number' ? { fresh: v, read: 0, wrote: 0 }
     : v && typeof v === 'object' ? { fresh: Number((v as FuelRow).fresh) || 0, read: Number((v as FuelRow).read) || 0, wrote: Number((v as FuelRow).wrote) || 0 }
     : { ...ZERO }
-
-/** The trailer the pane appends to a gate reply it sends at implement and review, so `trail gate` can record `viewed`; stripped from the user's own words. */
-export const VIEWED_TRAILER = /\s*\[flightdeck\] viewed \d+\/\d+ files?\s*$/
-export const viewedTrailer = (n: number, m: number) => `\n\n[flightdeck] viewed ${n}/${m} files`

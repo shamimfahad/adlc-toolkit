@@ -182,8 +182,8 @@ export type StorySec = { label: DebriefLabel; shown: string; short: string; rows
 
 /** A component a Section holds: its catalog name, its catalog props (bound into `view`), what it draws, and its rows. */
 type Kid = { component: string; props: (path: string) => Record<string, unknown>; view: Record<string, unknown>; rows: number }
-/** One Section: 0.11.0's Block. `rows` overrides the body count; `columns` is YOU SAID · CLAUDE FOUND side by side. */
-type Block = { key: string; title: string; count: string | null; kids: Kid[]; gist?: string; keep?: number; rows?: number; columns?: { leftW: number; left: Block; right: Block } }
+/** One Section: 0.11.0's Block. `rows` overrides the body count. */
+type Block = { key: string; title: string; count: string | null; kids: Kid[]; gist?: string; keep?: number; rows?: number }
 
 const oneRow = (text: string, color?: string): MdRow => ({ kind: 'one', text, ...(color === undefined ? {} : { color }) })
 const md = (rows: MdRow[], w = 0): Kid => ({
@@ -213,8 +213,9 @@ export type StoryWidth = { W: number; wideStory: boolean; storyW: number; foldAt
 
 /**
  * The story's sections at this width, each with its rows by construction. `skipFiles` where the page has its own
- * files grid. At ship, SAY IT TO YOUR LEAD sits beside YOUR SUMMARY (≥110) or over it, with the files the
- * summary never names in `warning`. `summary`: the ship round's own summary (null when none or skipped).
+ * files grid. `summary`: the ship round's own summary, which an older toolkit asked for (null when none or skipped).
+ * With one, SAY IT TO YOUR LEAD sits beside YOUR SUMMARY (≥110) or over it at ship, with the files the summary never
+ * names in `warning`; without one it is a section like the others.
  */
 export function storySections(d: Debrief, gateN: number, rowsAll: PlanRow[], noted: { done: boolean }, sw: StoryWidth, summary: string | null): StorySec[] {
   const { W, wideStory, storyW, foldAt, art: artOf } = sw
@@ -233,19 +234,19 @@ export function storySections(d: Debrief, gateN: number, rowsAll: PlanRow[], not
     if (label === 'SAY IT TO YOUR LEAD' && gateN === 5) {
       const sayText = blocks.flatMap(b => (b.kind === 'text' ? b.lines : [])).map(l => plainMd(l.trim()))
       const yours = (w: number): { text: string; tone?: string }[] => [
-        ...(summary ? wrapTo(`“${summary}”`, w).map(text => ({ text })) : [{ text: 'no summary recorded — /wrapup asks for yours at ship', tone: C.dim }]),
+        ...wrapTo(`“${summary}”`, w).map(text => ({ text })),
         ...(gaps ? [{ text: gaps.named, tone: C.dim }, ...(gaps.missed ? wrapTo(gaps.missed, w).map(text => ({ text, tone: C.amber })) : [])] : []),
       ]
-      if (wideStory) {
+      if (summary && wideStory) {
         const colW = Math.floor((W - 3) / 2)
         const left = [{ text: shown, head: true }, ...sayText.flatMap(l => wrapTo(l, colW)).map(text => ({ text }))]
         const right = [{ text: 'YOUR SUMMARY', head: true }, ...yours(colW)]
         rows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => ({ kind: 'pair' as const, left: left[i] ?? { text: '' }, right: right[i] ?? { text: '' } }))
         pair = true
-      } else {
+      } else if (summary) {
         rows = [...rows, { kind: 'text', text: 'YOUR SUMMARY', head: true }, ...yours(storyW).map(x => ({ kind: 'text' as const, text: x.text, ...(x.tone ? { tone: x.tone } : {}) }))]
       }
-      gist = `${sayText.length} line${sayText.length === 1 ? '' : 's'} for your ${d.head?.forWho || 'lead'}${summary ? (gaps ? ` · yours names ${gaps.mentioned}/${gaps.total}` : ' · yours is in') : ' · no summary of yours yet'}`
+      gist = `${sayText.length} line${sayText.length === 1 ? '' : 's'} for your ${d.head?.forWho || 'lead'}${summary ? (gaps ? ` · yours names ${gaps.mentioned}/${gaps.total}` : ' · yours is in') : ''}`
     }
     if (label === 'QUESTIONS YOU MAY GET') {
       const qs = blocks.flatMap(b => (b.kind === 'text' ? b.lines : [])).map(l => plainMd(l.trim()))
@@ -285,7 +286,7 @@ type GitFacts = Pick<FlightGit, 'checkedOut' | 'tip' | 'error' | 'hashes' | 'bas
 /** The evidence of one phase, as the vault and git gave it (register.tsx reads it; the builder lays it out). */
 export type EvidenceView =
   | { n: 1; hasMd: boolean; ac: { text: string }[]; beh: { today: string[]; after: string[] } }
-  | { n: 2; hasArch: boolean; approach: string; predict: { text: string; tone?: string }; tasks: TaskDoc[]; status: Record<string, string>; folder: string | null }
+  | { n: 2; hasArch: boolean; approach: string; tasks: TaskDoc[]; status: Record<string, string>; folder: string | null }
   | { n: 3; rows: PlanRow[]; tasks: TaskDoc[]; viewed: { n: number; m: number; stale: string[] } }
   | {
     n: 4; findings: Finding[]; picks: Record<string, string>; hasVerification: boolean; ac: { text: string; status: string; evidence: string }[]
@@ -329,8 +330,6 @@ export type PageView = {
   wideStory: boolean
   storyW: number
   foldAt: number
-  /** The page's two-column regime (YOU SAID beside CLAUDE FOUND) from 110 columns. */
-  twoCols: boolean
   terminal: boolean
   now: number
   git: GitFacts
@@ -409,8 +408,7 @@ function evidenceBlocks(v: PageView, e: EvidenceView): Block[] {
   if (e.n === 2) {
     const tiers = tiersOf(e.tasks)
     const tasks = e.tasks
-    const saidLines = (w: number) => para(e.predict.text, w, e.predict.tone)
-    const foundLines = (w: number) => (e.approach ? para(clip(e.approach, 600), w) : [oneRow(e.hasArch ? 'no Approach section' : 'no architecture on disk yet', C.dim)])
+    const found = e.approach ? para(clip(e.approach, 600), BW) : [oneRow(e.hasArch ? 'no Approach section' : 'no architecture on disk yet', C.dim)]
     const taskRows: TaskRow[] = rails(tiers).map(r => {
       const status = (Object.hasOwn(e.status, r.task.id) ? e.status[r.task.id] : undefined) ?? r.task.status
       const tone = isLanded(status) ? C.ok : /fail|block/.test(status) ? C.red : /progress/.test(status) ? C.link : C.faint
@@ -420,23 +418,7 @@ function evidenceBlocks(v: PageView, e: EvidenceView): Block[] {
     const taskBlock = blk('TASKS', 'TASKS', tasks.length ? `${tasks.length} · ${tiers.length} tier${tiers.length === 1 ? '' : 's'}${tiers.some(t => t.length > 1) ? ` · ${Math.max(...tiers.map(t => t.length))} parallel lanes` : ''}` : '0', [
       { component: 'Checklist', props: p => ({ rows: { '@path': `${p}/rows` } }), rows: taskRows.length + (note ? 1 : 0), view: { form: 'tasks', rows: taskRows, note } },
     ], { gist: `${tasks.length} task${tasks.length === 1 ? '' : 's'}` })
-    // Two columns from 110 (the design system's width regime), stacked below.
-    if (!v.twoCols) {
-      return [
-        blk('YOU SAID', 'YOU SAID', null, [md(saidLines(BW))], { gist: e.predict.text }),
-        blk('CLAUDE FOUND', 'CLAUDE FOUND', null, [md(foundLines(BW))], { gist: e.approach || 'the Approach' }),
-        taskBlock,
-      ]
-    }
-    const leftW = Math.floor(W / 2) - 2
-    const left = saidLines(leftW - 2), right = foundLines(W - leftW - 3 - 2)
-    return [
-      {
-        key: 'YOU SAID', title: 'YOU SAID · CLAUDE FOUND', count: null, kids: [], gist: e.predict.text, rows: 2 + Math.max(left.length, right.length),
-        columns: { leftW, left: blk('YOU SAID', 'YOU SAID', null, [md(left)]), right: blk('CLAUDE FOUND', 'CLAUDE FOUND', null, [md(right)]) },
-      },
-      taskBlock,
-    ]
+    return [blk('CLAUDE FOUND', 'CLAUDE FOUND', null, [md(found)], { gist: e.approach || 'the Approach' }), taskBlock]
   }
   if (e.n === 3) {
     const { rows, tasks, viewed: vw } = e
@@ -685,16 +667,9 @@ export function buildPage(v: PageView): BuiltPage {
     views[id] = view
   }
   const kids = (id: string, ks: Kid[]) => ks.map((k, j) => { const kid = `${id}-${j}`; put(kid, k.component, k.props(`/v/${kid}`), k.view); return kid })
-  /** A block as a Section: `block` (0.11.0's Sec, or its folded row), or `columns` (two Sections side by side). */
+  /** A block as a Section: `block` (0.11.0's Sec, or its folded row). */
   const section = (id: string, b: Block, folded: boolean) => {
     const base = { title: b.title, count: b.count, key: b.key, btn: `fold-${slug(b.key)}`, foldText: clip(b.gist ?? b.count ?? '', Math.max(1, W - b.title.length - 6)) }
-    if (b.columns) {
-      const l = `${id}-l`, r = `${id}-r`
-      section(l, b.columns.left, false)
-      section(r, b.columns.right, false)
-      put(id, 'Section', { title: b.title, folded, children: [l, r] }, { ...base, form: 'columns', leftW: b.columns.leftW })
-      return id
-    }
     put(id, 'Section', { title: b.title, folded, children: folded ? [] : kids(id, b.kids) }, { ...base, form: 'block' })
     return id
   }
