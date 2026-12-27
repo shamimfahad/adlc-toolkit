@@ -189,9 +189,9 @@ Use both. They serve different purposes.
 | Status | confirmed |
 | Severity | careful (check before touching) |
 
-**What:** `tests/golden/*.ts` are `drawn()` trees captured from mod 0.11.0. `capture.mjs` re-runs the current hooks, so "byte-identical" proves determinism, not provenance. `timeOf` (`hooks/vault.ts:462`) prints local time, so any golden with a clock time ties to the capturing machine's time zone.
+**What:** `tests/golden/*.ts` are `drawn()` trees captured from mod 0.11.0, except seven recaptured on purpose in 0.12.2 (the `YOU SAID` removal): `req-2-architect-gate-max-80`, `-max-100`, `-max-120`, `req-2-architect-gate-open-120`, `req-2-cleared-max-80`, `req-2-cleared-max-120`, `bug-2-plan-gate-max-120` (and `buttons.json`). `capture.mjs` re-runs the current hooks, so "byte-identical" proves determinism, not provenance. `timeOf` in `hooks/vault.ts` prints local time, so any golden with a clock time ties to the capturing machine's time zone.
 
-**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/golden/`, `hooks/vault.ts:462`.
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/golden/`, `timeOf` in `hooks/vault.ts`.
 
 **Why it's surprising:** A refreshed golden looks like a fix and silently changes the contract.
 

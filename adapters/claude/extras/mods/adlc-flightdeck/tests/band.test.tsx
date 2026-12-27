@@ -174,44 +174,62 @@ const WT_ENTRY = [`worktree ${WT}`, 'HEAD 22222222222222222222222222222222222222
  * A real scan over a stubbed tree of files (keys are fixture paths, values their text) and a stubbed
  * `git worktree list --porcelain`. The engine resolves `D:/repo` under the plugin folder, so each path is cut at
  * `D:/repo` and looked up whole: no suffix match, so the main vault and a worktree's vault never answer for each other.
+ * `porcelain` may be a function of the run number (1, 2, …): a string answers, `null` fails (exit 1), `'hang'` never
+ * settles. The tree and mtimes stay live (`w.tree`, `w.mtimes`); `w.lists` holds every folder listed, `w.logs` the mod's
+ * debug-log lines (the band's state, as `drawn` reads it); while `w.hold`
+ * is set, the next read of that path waits for `w.release()` and then answers with the text it had when asked.
  */
-function treeWorld(on: On, tree: Record<string, string>, porcelain: string, mtimes: Record<string, number> = {}) {
+type Porcelain = string | ((run: number) => string | null | 'hang')
+function treeWorld(on: On, tree: Record<string, string>, porcelain: Porcelain, mtimes: Record<string, number> = {}, cwd = 'D:/repo') {
   const clock = mock.clock(on, { now: 10_000_000 })
   mock.store(on)
-  const w = { worktreeRuns: 0, clock }
+  const w = { worktreeRuns: 0, clock, tree, mtimes, lists: [] as string[], logs: [] as string[], hold: null as string | null, release: () => {} }
   const keyOf = (e: unknown) => { const p = (e as { path: string }).path.replace(/\\/g, '/'); const i = p.indexOf('D:/repo'); return i < 0 ? null : p.slice(i).replace(/\/+$/, '') }
-  const dirs = new Map<string, Map<string, 'dir' | 'file'>>()
-  for (const file of Object.keys(tree)) {
-    const segs = file.split('/')
-    for (let i = 1; i < segs.length; i++) {
-      const dir = segs.slice(0, i).join('/')
-      if (!dirs.has(dir)) dirs.set(dir, new Map())
-      dirs.get(dir)?.set(segs[i] ?? '', i === segs.length - 1 ? 'file' : 'dir')
+  const dirsOf = () => {
+    const dirs = new Map<string, Map<string, 'dir' | 'file'>>()
+    for (const file of Object.keys(tree)) {
+      const segs = file.split('/')
+      for (let i = 1; i < segs.length; i++) {
+        const dir = segs.slice(0, i).join('/')
+        if (!dirs.has(dir)) dirs.set(dir, new Map())
+        dirs.get(dir)?.set(segs[i] ?? '', i === segs.length - 1 ? 'file' : 'dir')
+      }
     }
+    return dirs
   }
-  on('ui.log', async () => ({ value: undefined }) as never)
+  on('ui.log', async ($, e) => { if ((e as { to?: string }).to === 'debug') w.logs.push((e as { text: string }).text); return { value: undefined } as never })
   on('ui.status', async () => ({ value: undefined }) as never)
   on('command.register', async () => ({ value: { command: 'flight' } }) as never)
   on('session.start', async ($, e) => ({ cwd: e.cwd }) as never)
-  on('session.cwd', async () => ({ value: 'D:/repo' }) as never)
-  on('fs.exists', async ($, e) => { const k = keyOf(e); return { value: !!k && (k in tree || dirs.has(k)) } as never })
+  on('session.cwd', async () => ({ value: cwd }) as never)
+  on('fs.exists', async ($, e) => { const k = keyOf(e); return { value: !!k && (k in tree || dirsOf().has(k)) } as never })
   on('fs.list', async ($, e) => {
     const k = keyOf(e)
-    return { value: [...(k ? dirs.get(k) ?? [] : [])].map(([name, kind]) => ({ kind, name })) } as never
+    if (k) w.lists.push(k)
+    return { value: [...(k ? dirsOf().get(k) ?? [] : [])].map(([name, kind]) => ({ kind, name })) } as never
   })
   on('fs.stat', async ($, e, next) => {
     const k = keyOf(e)
     if (k && k in tree) return { value: { kind: 'file', size: (tree[k] ?? '').length, mtimeMs: mtimes[k] ?? 1, isLink: false } } as never
-    if (k && dirs.has(k)) return { value: { kind: 'dir', size: 0, mtimeMs: 1, isLink: false } } as never
+    if (k && dirsOf().has(k)) return { value: { kind: 'dir', size: 0, mtimeMs: 1, isLink: false } } as never
     return next(e)
   })
-  on('fs.read', async ($, e, next) => { const k = keyOf(e); return k && k in tree ? ({ value: tree[k] } as never) : next(e) })
+  on('fs.read', async ($, e, next) => {
+    const k = keyOf(e)
+    if (!k || !(k in tree)) return next(e)
+    const text = tree[k]
+    if (w.hold === k) { w.hold = null; await new Promise<void>(res => { w.release = res }) }
+    return { value: text } as never
+  })
   on('process.run', async ($, e) => {
     const argv = (e as { argv: readonly string[] }).argv
     const list = argv.includes('worktree') && argv.includes('list') && argv.includes('--porcelain')
     if (list) w.worktreeRuns += 1
-    return { value: { exitCode: list ? 0 : 1, stdout: list ? porcelain : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    const out = !list ? null : typeof porcelain === 'string' ? porcelain : porcelain(w.worktreeRuns)
+    if (out === 'hang') return new Promise<never>(() => {})
+    return { value: { exitCode: out !== null ? 0 : 1, stdout: out ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
+  on('tool.call', async () => ({ result: { stdout: '' } }) as never)
   on('turn.complete', async () => ({ text: '' }))
   for (const [k, v] of Object.entries({ settings, trail: {}, lanes: [], layout: { height: 'band' } })) state(on, k, v)
   return w
@@ -289,6 +307,363 @@ describe('BUG-001: worktree REQs reach the deck', () => {
   })
 })
 
+/** Every `deck` and `items` atom write, newest last: which copy of an id the scan kept. */
+const watchAtoms = (on: On) => {
+  const items: { id: string; state: string }[][] = []
+  const decks: { reqs: { id: string; phase: number }[] }[] = []
+  on('state.set', async ($, e, next) => {
+    const { key, value } = e as { key: string; value: unknown }
+    if (key === 'items') items.push(value as { id: string; state: string }[])
+    if (key === 'deck') decks.push(value as { reqs: { id: string; phase: number }[] })
+    return next(e)
+  })
+  return {
+    /** REQ-sf-036's phase on the deck (in flight), once per copy kept. */
+    phases: (id = 'REQ-sf-036') => decks.at(-1)?.reqs.filter(r => r.id === id).map(r => r.phase),
+    /** REQ-sf-036's history row state, once per row. */
+    states: (id = 'REQ-sf-036') => items.at(-1)?.filter(i => i.id === id).map(i => i.state),
+  }
+}
+const rowNow = async ($: Parameters<TestBody>[0]) => {
+  const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...BAND })
+  const text = (await ui.find({ key: 'band-open' }))?.text ?? ''
+  await ui.unmount()
+  return text
+}
+const later = async (w: ReturnType<typeof treeWorld>, ms: number) => { await w.clock.advance(ms); await w.clock.settle() }
+
+describe('BUG-001 round 1: one copy per id, both sides compared (C1, C2)', () => {
+  const MAIN_036 = 'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry'
+  const ARCH_036 = 'D:/repo/.adlc/specs/_archive/2026-12/sf/REQ-sf-036-module-registry'
+  const RECORD_036 = 'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry.md'
+  const shipped = { currentPhase: 5, currentPhaseGate: 'ship', gateState: 'cleared', status: 'shipped' }
+  const atGate = { [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036), [`${WT_036}/.awaiting-approval`]: MARKER_036 }
+  const cases: [string, Record<string, string>, Record<string, number>, number[], string[]][] = [
+    // [name, tree beside MAIN_034, mtimes, REQ-sf-036 on the deck (phases), its history row]
+    ['both live, main newer (phase 4): main stays, the older worktree gate is not shown',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 4 }), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [4], ['flying']],
+    ['both live, the worktree newer: its gate shows',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 1 }), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 3, [`${WT_036}/pipeline-state.json`]: 5 }, [2], ['gate']],
+    ['main shipped, newer than a live worktree copy: history',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify(shipped), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [], ['merged']],
+    ['main merged (prState), newer than a live worktree copy: history',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3, prState: 'merged' }), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [], ['merged']],
+    ['main aborted, newer than a live worktree copy: cancelled',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 2, aborted: true }), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [], ['cancelled']],
+    ['main shipped, the worktree copy moved after it (reopened): the worktree\'s gate shows',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify(shipped), ...atGate }, { [`${MAIN_036}/pipeline-state.json`]: 3, [`${WT_036}/pipeline-state.json`]: 5 }, [2], ['gate']],
+    ['main archived, as new as a live worktree copy: main\'s archived copy stays',
+      { [`${ARCH_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), ...atGate }, {}, [], ['archived']],
+    ['only a record in main, newer than a live worktree copy: history',
+      { [RECORD_036]: '# REQ-sf-036 — module registry\n\n| Status | shipped |\n', ...atGate }, { [RECORD_036]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [], ['merged']],
+    ['only a record in main, the worktree copy newer: the worktree\'s gate shows, once',
+      { [RECORD_036]: '# REQ-sf-036 — module registry\n\n| Status | shipped |\n', ...atGate }, { [RECORD_036]: 3, [`${WT_036}/pipeline-state.json`]: 5 }, [2], ['gate']],
+    ['C2: a shipped worktree copy older than a live main copy: main stays in flight',
+      { [`${MAIN_036}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), [`${WT_036}/pipeline-state.json`]: JSON.stringify({ ...owned036, ...shipped }) }, { [`${MAIN_036}/pipeline-state.json`]: 9, [`${WT_036}/pipeline-state.json`]: 5 }, [3], ['flying']],
+  ]
+  for (const [name, more, mtimes, phases, states] of cases) test(name, async ($, on) => {
+    const seen = watchAtoms(on)
+    const w = treeWorld(on, { [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), ...more }, porcelainOf(MAIN_ENTRY, WT_ENTRY), mtimes)
+    const row = await rowAfterScans($, w)
+    expect(seen.phases()).toEqual(phases)
+    expect(seen.states()).toEqual(states)
+    expect(row).toMatch(new RegExp(`${1 + phases.length} in flight`))
+  })
+
+  const WT2 = 'D:/repo/.worktrees/REQ-sf-036-take-two'
+  const WT2_ENTRY = [`worktree ${WT2}`, 'HEAD 3333333333333333333333333333333333333333', 'branch refs/heads/feat/REQ-sf-036-take-two']
+  const WT2_036 = `${WT2}/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry`
+  const owned2 = { currentPhase: 3, worktree: WT2, workPath: WT2 }
+  for (const [first, second, phase] of [[5, 9, 3], [9, 5, 2]] as const) {
+    test(`two worktrees own a live copy: the newer state wins (${first} vs ${second} → phase ${phase})`, async ($, on) => {
+      const seen = watchAtoms(on)
+      const w = treeWorld(on, { [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), ...atGate, [`${WT2_036}/pipeline-state.json`]: JSON.stringify(owned2) },
+        porcelainOf(MAIN_ENTRY, WT_ENTRY, WT2_ENTRY), { [`${WT_036}/pipeline-state.json`]: first, [`${WT2_036}/pipeline-state.json`]: second })
+      await rowAfterScans($, w)
+      expect(seen.phases()).toEqual([phase])
+    })
+  }
+  test('a worktree\'s `_archive/` copy, though newer, loses to another worktree\'s live copy', async ($, on) => {
+    const seen = watchAtoms(on)
+    const ARCH2 = `${WT2}/.adlc/specs/_archive/2026-12/sf/REQ-sf-036-module-registry`
+    const w = treeWorld(on, { [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), ...atGate, [`${ARCH2}/pipeline-state.json`]: JSON.stringify(owned2) },
+      porcelainOf(MAIN_ENTRY, WT_ENTRY, WT2_ENTRY), { [`${WT_036}/pipeline-state.json`]: 5, [`${ARCH2}/pipeline-state.json`]: 9 })
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+    expect(seen.phases()).toEqual([2])
+  })
+})
+
+describe('BUG-001 round 1: the worktree list off the scan\'s path (C4, R2)', () => {
+  const base = () => ({ [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036), [`${WT_036}/.awaiting-approval`]: MARKER_036 })
+
+  test('a `git worktree list` that never answers holds no scan: the main vault still shows', async ($, on) => {
+    const w = treeWorld(on, base(), () => 'hang')
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement · .*1 in flight$/)
+    await later(w, 16_000) // the heartbeat's scan runs too
+    expect(await rowNow($)).toMatch(/REQ-sf-034 · implement · .*1 in flight$/)
+  })
+
+  test('a failed second `worktree list` keeps the last list: the worktree REQ stays', async ($, on) => {
+    const w = treeWorld(on, base(), run => (run === 1 ? porcelainOf(MAIN_ENTRY, WT_ENTRY) : null))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate/)
+    await later(w, 61_000)
+    await later(w, 16_000)
+    expect(w.worktreeRuns).toBe(2)
+    expect(await rowNow($)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('a scan never walks a worktree: owned folders come from the refresh, and the heartbeat lists none', async ($, on) => {
+    const w = treeWorld(on, base(), porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate/)
+    const inWorktree = () => w.lists.filter(k => k.startsWith(`${WT}/`)).length
+    const n = inWorktree()
+    expect(n).toBeGreaterThan(0) // the refresh walked it
+    await later(w, 16_000) // a heartbeat scan inside the 60 s
+    expect(inWorktree()).toBe(n)
+    expect(await rowNow($)).toMatch(/REQ-sf-036 · architect · gate/)
+  })
+
+  test('a write into a worktree\'s vault brings a new folder within 5 s, not 60', async ($, on) => {
+    const tree: Record<string, string> = { [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }), [`${WT}/.adlc/config.yml`]: '' }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/1 in flight$/)
+    Object.assign(tree, base())
+    await later(w, 6000)
+    await $.tool.call({ tool: 'Write', file_path: `${WT_036}/.awaiting-approval`, content: MARKER_036 } as never)
+    await later(w, 200) // the scan the write queued; its refresh finds the folder and queues another
+    await later(w, 200)
+    expect(w.worktreeRuns).toBe(2)
+    expect(await rowNow($)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('two scans overlap: the older one, finishing last, does not write over the newer one', async ($, on) => {
+    const state034 = `${MAIN_034}/pipeline-state.json`
+    const tree: Record<string, string> = { [state034]: JSON.stringify({ currentPhase: 3 }) }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement/)
+    w.hold = state034 // the next scan reads phase 3, then waits
+    await $.tool.call({ tool: 'Bash', command: 'cat .adlc/now.md' } as never)
+    await later(w, 200)
+    tree[state034] = JSON.stringify({ currentPhase: 4 })
+    w.mtimes[state034] = 2
+    await $.tool.call({ tool: 'Bash', command: 'cat .adlc/now.md' } as never)
+    await later(w, 200) // the newer scan reads phase 4 and writes
+    expect(await rowNow($)).toMatch(/REQ-sf-034 · review/)
+    w.release() // the older scan finishes
+    await w.clock.settle()
+    expect(await rowNow($)).toMatch(/REQ-sf-034 · review/)
+  })
+})
+
+describe('BUG-001 round 1: case and a session inside a worktree (C5, C6)', () => {
+  test('C5: the state names the worktree in another letter case: still its own', async ($, on) => {
+    const w = treeWorld(on, {
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3 }),
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify({ ...owned036, worktree: 'D:/Repo/.Worktrees/REQ-SF-036-Module-Registry', workPath: 'D:/Repo/.Worktrees/REQ-SF-036-Module-Registry' }),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('C6: a session inside a worktree reads its own vault plus the main checkout\'s owned (branch-mode) folders, nothing else', async ($, on) => {
+    const seen = watchAtoms(on)
+    const w = treeWorld(on, {
+      [`${WT_036}/pipeline-state.json`]: JSON.stringify(owned036),
+      [`${WT_036}/.awaiting-approval`]: MARKER_036,
+      [`${WT}/.adlc/specs/2026-12/sf/REQ-sf-034-gate-turn/pipeline-state.json`]: JSON.stringify({ currentPhase: 1, workPath: 'D:/repo' }), // the branch's old copy
+      [`${MAIN_034}/pipeline-state.json`]: JSON.stringify({ currentPhase: 3, workPath: 'D:/repo' }), // branch mode: the main checkout owns it
+      'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-040-elsewhere/pipeline-state.json': JSON.stringify({ currentPhase: 2, workPath: 'D:/repo/.worktrees/REQ-sf-040-elsewhere' }),
+      'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-041-done.md': '# REQ-sf-041 — done\n',
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY), { [`${MAIN_034}/pipeline-state.json`]: 5 }, WT)
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+    expect(seen.phases('REQ-sf-034')).toEqual([3]) // the main checkout's, newer than the worktree's old copy
+    expect(seen.states('REQ-sf-040')).toEqual([])
+    expect(seen.states('REQ-sf-041')).toEqual([])
+  })
+})
+
+/**
+ * Every atom write, by key, newest last. `g.holdAfter = key`: the next write of that key is stored, then waits for
+ * `g.release()` (the scan that made it is held between two groups of writes). A hook that throws is skipped by the
+ * engine, so a scan is made to fail through the disk instead (a sprint file whose `reqs` is not a list).
+ */
+const atomGate = (on: On) => {
+  const writes = new Map<string, unknown[]>()
+  const g = {
+    holdAfter: null as string | null, release: () => {},
+    last: <T,>(key: string) => writes.get(key)?.at(-1) as T | undefined,
+  }
+  on('state.set', async ($, e, next) => {
+    const { key, value } = e as { key: string; value: unknown }
+    const out = await next(e)
+    writes.set(key, [...(writes.get(key) ?? []), value])
+    if (g.holdAfter === key) { g.holdAfter = null; await new Promise<void>(res => { g.release = res }) }
+    return out
+  })
+  return g
+}
+
+describe('BUG-001 round 2: an overtaken scan changes nothing; the rediscovery triggers (CN1, CN2)', () => {
+  const S034 = `${MAIN_034}/pipeline-state.json`
+  const S036 = `${WT_036}/pipeline-state.json`
+  const owned = () => ({ [S036]: JSON.stringify(owned036), [`${WT_036}/.awaiting-approval`]: MARKER_036 })
+  const poke = ($: Parameters<TestBody>[0]) => $.tool.call({ tool: 'Bash', command: 'cat .adlc/now.md' } as never)
+  const stripNow = (g: ReturnType<typeof atomGate>) => g.last<{ id: string; phase: number }[]>('strip')?.map(s => `${s.id}:${s.phase}`)
+  const itemsNow = (g: ReturnType<typeof atomGate>) => g.last<{ id: string; phase: number }[]>('items')?.map(s => `${s.id}:${s.phase}`)
+  /** Scan A reads phase 3 and is held after its write of `key`; scan B then reads phase 4 and runs through. */
+  const overlap = async ($: Parameters<TestBody>[0], w: ReturnType<typeof treeWorld>, g: ReturnType<typeof atomGate>, key: string) => {
+    g.holdAfter = key
+    await poke($)
+    await later(w, 200)
+    w.tree[S034] = JSON.stringify({ currentPhase: 4 })
+    w.mtimes[S034] = 2
+    await poke($)
+    await later(w, 200)
+  }
+
+  test('CN1: an overtaken scan leaves the phase age alone: the next scan keeps the newer phase\'s start', async ($, on) => {
+    const g = atomGate(on)
+    const tree: Record<string, string> = { [S034]: JSON.stringify({ currentPhase: 3 }) }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement/)
+    const age = () => g.last<{ reqs: { id: string; phaseSince: number }[] }>('deck')?.reqs.find(r => r.id === 'REQ-sf-034')?.phaseSince
+    w.hold = S034 // scan A reads phase 3, then waits
+    await poke($)
+    await later(w, 200)
+    tree[S034] = JSON.stringify({ currentPhase: 4 })
+    w.mtimes[S034] = 2
+    await poke($)
+    await later(w, 200) // scan B reads phase 4: review starts now
+    const reviewSince = age()
+    expect(reviewSince).toBeGreaterThan(1)
+    w.release() // A finishes last and writes nothing, not even its phase age
+    await w.clock.settle()
+    await later(w, 16_000) // the heartbeat's scan: still review, still since B
+    expect(age()).toBe(reviewSince)
+    expect(await rowNow($)).toMatch(/REQ-sf-034 · review/)
+  })
+
+  test('CN1 (CR3-4): an overtaken scan leaves the read state alone: the band reads the newer scan\'s state, not the older one\'s', async ($, on) => {
+    const tree: Record<string, string> = { [S034]: JSON.stringify({ currentPhase: 3, gateState: 'cleared' }) }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY))
+    await rowAfterScans($, w)
+    await rowNow($)
+    expect(w.logs.filter(l => l.startsWith('band:')).at(-1)).toBe('band: boundary') // the state as read: gate 3 cleared
+    w.hold = S034 // scan A reads gate 3 cleared, then waits
+    await poke($)
+    await later(w, 200)
+    tree[S034] = JSON.stringify({ currentPhase: 4 })
+    w.mtimes[S034] = 2
+    await poke($)
+    await later(w, 200) // scan B reads phase 4, no gate cleared
+    w.release() // A finishes last: its read of the state must not replace B's
+    await w.clock.settle()
+    await rowNow($)
+    expect(w.logs.filter(l => l.startsWith('band:')).at(-1)).not.toBe('band: boundary')
+  })
+
+  test('CN2: overtaken after its deck write, an older scan leaves the newer strip and history', async ($, on) => {
+    const g = atomGate(on)
+    const w = treeWorld(on, { [S034]: JSON.stringify({ currentPhase: 3 }) }, porcelainOf(MAIN_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement/)
+    await overlap($, w, g, 'deck')
+    expect(stripNow(g)).toEqual(['REQ-sf-034:4'])
+    g.release()
+    await w.clock.settle()
+    expect(stripNow(g)).toEqual(['REQ-sf-034:4'])
+    expect(itemsNow(g)).toEqual(['REQ-sf-034:4'])
+  })
+
+  test('CR3-2: overtaken after its deck write, an older scan leaves the newer gate options', async ($, on) => {
+    const g = atomGate(on)
+    const M034 = `${MAIN_034}/.awaiting-approval`
+    const w = treeWorld(on, { [S034]: JSON.stringify({ currentPhase: 3, gateState: 'awaiting' }), [M034]: MARKER_036 }, porcelainOf(MAIN_ENTRY))
+    await rowAfterScans($, w)
+    expect(Object.keys(g.last<Record<string, unknown>>('gate') ?? {})).toEqual(['REQ-sf-034']) // scan A will read this gate
+    g.holdAfter = 'deck'
+    await poke($)
+    await later(w, 200)
+    delete w.tree[M034] // the gate is answered: the marker goes, phase 4 starts
+    w.tree[S034] = JSON.stringify({ currentPhase: 4 })
+    w.mtimes[S034] = 2
+    await poke($)
+    await later(w, 200)
+    expect(g.last('gate')).toEqual({})
+    g.release() // A was held after its deck write: it must not bring the answered gate back
+    await w.clock.settle()
+    expect(g.last('gate')).toEqual({})
+  })
+
+  test('CN2: overtaken after its strip write, an older scan leaves the newer history', async ($, on) => {
+    const g = atomGate(on)
+    const w = treeWorld(on, { [S034]: JSON.stringify({ currentPhase: 3 }) }, porcelainOf(MAIN_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement/)
+    await overlap($, w, g, 'strip')
+    expect(itemsNow(g)).toEqual(['REQ-sf-034:4'])
+    g.release()
+    await w.clock.settle()
+    expect(itemsNow(g)).toEqual(['REQ-sf-034:4'])
+  })
+
+  test('CN2: the newer scan fails after its deck write; the older one, overtaken, does not clear the block', async ($, on) => {
+    const g = atomGate(on)
+    const w = treeWorld(on, { [S034]: JSON.stringify({ currentPhase: 3 }) }, porcelainOf(MAIN_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-034 · implement/)
+    g.holdAfter = 'deck' // scan A: held after its deck write
+    await poke($)
+    await later(w, 200)
+    const sprint = 'D:/repo/.adlc/sprints/SPRINT-001.json'
+    w.tree[sprint] = '{"reqs": 1}' // scan B: writes its deck, then throws on this sprint file
+    await poke($)
+    await later(w, 200)
+    await rowNow($)
+    expect(w.logs.at(-1)).toBe('band: blocked (scan)')
+    delete w.tree[sprint] // so A, released, gets past the sprints and stops at its next check
+    g.release() // A finishes, overtaken: it says nothing about the scan's health
+    await w.clock.settle()
+    await rowNow($)
+    expect(w.logs.at(-1)).toBe('band: blocked (scan)')
+  })
+
+  test('CN2: `git worktree add` brings the new worktree\'s folder within 5 s, not 60', async ($, on) => {
+    const tree: Record<string, string> = { [S034]: JSON.stringify({ currentPhase: 3 }) }
+    const w = treeWorld(on, tree, run => (run === 1 ? porcelainOf(MAIN_ENTRY) : porcelainOf(MAIN_ENTRY, WT_ENTRY)))
+    expect(await rowAfterScans($, w)).toMatch(/1 in flight$/)
+    Object.assign(tree, owned())
+    await later(w, 6000)
+    await $.tool.call({ tool: 'Bash', command: `git worktree add ${WT} -b feat/REQ-sf-036-module-registry` } as never)
+    await later(w, 200) // the scan the command queued; its refresh finds the worktree and queues another
+    await later(w, 200)
+    expect(w.worktreeRuns).toBe(2)
+    expect(await rowNow($)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('CN2: a shell command naming a path in a worktree\'s vault brings its new folder within 5 s', async ($, on) => {
+    const tree: Record<string, string> = { [S034]: JSON.stringify({ currentPhase: 3 }), [`${WT}/.adlc/config.yml`]: '' }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/1 in flight$/)
+    Object.assign(tree, owned())
+    await later(w, 6000)
+    await $.tool.call({ tool: 'Bash', command: `node scripts/adlc.mjs gate open > ${WT_036}/.awaiting-approval` } as never)
+    await later(w, 200)
+    await later(w, 200)
+    expect(w.worktreeRuns).toBe(2)
+    expect(await rowNow($)).toMatch(/REQ-sf-036 · architect · gate: approve\? · 2 in flight · 1 at gate/)
+  })
+
+  test('CN2: a folder whose state stops naming its worktree drops out at the next scan, before the next refresh', async ($, on) => {
+    const tree: Record<string, string> = { [S034]: JSON.stringify({ currentPhase: 3 }), ...owned() }
+    const w = treeWorld(on, tree, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    expect(await rowAfterScans($, w)).toMatch(/REQ-sf-036 · architect · gate/)
+    const other = 'D:/repo/.worktrees/REQ-sf-099-other'
+    tree[S036] = JSON.stringify({ ...owned036, worktree: other, workPath: other })
+    w.mtimes[S036] = 7
+    await later(w, 16_000) // the heartbeat's scan, inside the 60 s: no refresh
+    expect(w.worktreeRuns).toBe(1)
+    expect(await rowNow($)).toMatch(/REQ-sf-034 · implement · .*1 in flight$/)
+  })
+})
+
 describe('0.12.2: the run ends at ship approve', () => {
   test('isActive: shipped, merged, aborted and a cleared ship gate are finished; a ship gate still open is not', () => {
     const ship = { currentPhase: 5, currentPhaseGate: 'ship' }
@@ -343,7 +718,7 @@ describe('0.12.2: the run ends at ship approve', () => {
       'D:/repo/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json': JSON.stringify({ currentPhase: 1 }),
       [`${WT_036}/pipeline-state.json`]: JSON.stringify({ ...owned036, currentPhase: 5, currentPhaseGate: 'ship', ...more }),
       ...(marker ? { [`${WT_036}/.awaiting-approval`]: SHIP('REQ-sf-036') } : {}),
-    }, porcelainOf(MAIN_ENTRY, WT_ENTRY))
+    }, porcelainOf(MAIN_ENTRY, WT_ENTRY), { [`${WT_036}/pipeline-state.json`]: 5 }) // the worktree's state moved after main's
     const items: { id: string; state: string }[][] = []
     on('state.set', async ($, e, next) => { const { key, value } = e as { key: string; value: unknown }; if (key === 'items') items.push(value as { id: string; state: string }[]); return next(e) })
     expect(await rowAfterScans($, w)).toMatch(want)
@@ -383,6 +758,14 @@ describe('BUG-001: the worktree list, read', () => {
     expect(ownsWorktree({ currentPhase: 2 }, '/tmp/b')).toBe(false)
     expect(ownsWorktree(null, '/tmp/b')).toBe(false)
   })
+  test('C5: letter case does not matter (macOS and Windows paths ignore it); a different worktree still never matches', () => {
+    expect(ownsWorktree({ workPath: '/Users/Me/Code/Relay/.worktrees/REQ-sf-036-module-registry' }, '/users/me/code/relay/.worktrees/req-sf-036-module-registry')).toBe(true)
+    expect(ownsWorktree({ worktree: 'D:/Repo/.worktrees/a' }, 'd:/repo/.worktrees/a')).toBe(true)
+    expect(ownsWorktree({ worktree: 'D:\\REPO\\.worktrees\\A\\' }, 'd:/repo/.worktrees/a')).toBe(true)
+    expect(ownsWorktree({ workPath: '/Users/Me/Code/Relay/.worktrees/a' }, '/users/me/code/relay/.worktrees/b')).toBe(false)
+    expect(ownsWorktree({ workPath: '/Users/Me/Code/Relay' }, '/users/me/code/relay/.worktrees/a')).toBe(false)
+    expect(worktreeRoots(porcelainOf(['worktree D:/repo', 'HEAD 1'], ['worktree D:/repo/.worktrees/a', 'HEAD 2']), 'D:/Repo')).toEqual(['D:/repo/.worktrees/a'])
+  })
 })
 
 describe('BUG-001: the compact brief names the owning checkout', () => {
@@ -394,13 +777,59 @@ describe('BUG-001: the compact brief names the owning checkout', () => {
     expect(s).toContain('\n  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/.awaiting-approval')
     expect(s).toContain('\n  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/architecture.md')
   })
-  test('a folder in a worktree: absolute paths under that worktree, never `.adlc/<abs>`', () => {
+  test('a folder in a worktree: printed once, absolute, its files listed under it; never `.adlc/<abs>`', () => {
     const folder = '/repo/.worktrees/REQ-sf-036-module-registry/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry'
     const s = compactBrief(r, undefined, ask, folder, '/repo/.adlc')
-    expect(s).toContain(`\n  ${folder}/pipeline-state.json`)
-    expect(s).toContain(`\n  ${folder}/.awaiting-approval`)
-    expect(s).toContain(`\n  ${folder}/architecture.md`)
+    expect(s).toContain(`\n  Folder: ${folder}\n    pipeline-state.json\n    .awaiting-approval\n    architecture.md`)
+    expect(s.split(folder).length).toBe(2) // once
+    expect(s).toContain('Resuming REQ-sf-036 (in its own worktree, folder below)')
     expect(s).not.toContain('.adlc//')
     expect(s).not.toMatch(/\n {2}\.adlc\/\/?repo/)
   })
+  test('a marker file outside the worktree folder is named under that worktree\'s checkout', () => {
+    const folder = '/repo/.worktrees/REQ-sf-036-module-registry/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry'
+    const two = parseMarker(`${MARKER_036}\nFiles:\n  - specs/2026-12/sf/REQ-sf-036-module-registry/architecture.md\n  - .adlc/context/conventions.md`)
+    const s = compactBrief(r, undefined, two, folder, '/repo/.adlc')
+    expect(s.endsWith('\n    architecture.md\n  /repo/.worktrees/REQ-sf-036-module-registry/.adlc/context/conventions.md')).toBe(true)
+  })
+
+  // C3: Relay's real lengths, everything at its cap: 12 open findings, 12 tasks, three quoted notes, four marker files.
+  const RELAY = '/Users/shamimfahad/code/Relay/.worktrees/REQ-sf-036-module-registry/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry'
+  const full = {
+    currentPhase: 4, currentPhaseGate: 'verify',
+    taskStatus: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`TASK-${String(i + 1).padStart(2, '0')}`, 'complete'])),
+    phases: { '4': {
+      findings: Array.from({ length: 12 }, (_, i) => ({ id: `CORR-${String(i + 1).padStart(3, '0')}`, decision: 'fix' })),
+      gates: ['fix the registry lookup so a missing module never throws at boot, then rerun', 'keep the old loader path for one release', 'approve once the suite is green'].map(note => ({ note })),
+    } },
+  } as never
+  const r4 = buildReq('REQ-sf-036-module-registry', { currentPhase: 4, gateState: 'awaiting' }, true, 1_700_000_000_000, 0)
+  const files4 = ['verification.md', 'review-log.md', 'architecture.md', 'tasks/TASK-12-registry-boot.md']
+  const ask4 = parseMarker(`${MARKER_036}\nFiles:\n${files4.map(f => `  - specs/2026-12/sf/REQ-sf-036-module-registry/${f}`).join('\n')}`)
+  test('a worktree folder at Relay\'s length, every list full: ≤1,200 characters and the re-read list whole', () => {
+    const s = compactBrief(r4, full, ask4, RELAY, '/Users/shamimfahad/code/Relay/.adlc')
+    expect(s.length).toBeLessThanOrEqual(1200)
+    const reread = ['  $TOOLKIT_PATH/core/skills/review.md', '  $TOOLKIT_PATH/core/GATE-PROTOCOL.md', `  Folder: ${RELAY}`, '    pipeline-state.json', '    .awaiting-approval', ...files4.map(f => `    ${f}`)]
+    expect(s.endsWith(`After compaction, re-read in full before acting:\n${reread.join('\n')}`)).toBe(true)
+  })
+  test('a vault folder at the same lengths prints as it did before the worktree change', () => {
+    const s = compactBrief(r4, full, ask4, '/Users/shamimfahad/code/Relay/.adlc/specs/2026-12/sf/REQ-sf-036-module-registry', '/Users/shamimfahad/code/Relay/.adlc')
+    expect(s).toBe(BRIEF_IN_VAULT.replace('{since}', new Date(1_700_000_000_000).toTimeString().slice(0, 5)))
+  })
 })
+
+/** compactBrief's output for a vault folder, captured from 0.12.2's vault.ts (before C3); `{since}` is local time. */
+const BRIEF_IN_VAULT = [
+  'ADLC gate compaction. Resuming REQ-sf-036 (specs/2026-12/sf/REQ-sf-036-module-registry) at phase 4 review, gate verify, waiting since {since}. The vault is the record; the summary is not.',
+  'Keep verbatim: the gate\'s options and MY READ; open finding ids (CORR-001, CORR-002, CORR-003, CORR-004, CORR-005, CORR-006, CORR-007, CORR-008, CORR-009, CORR-010, CORR-011, CORR-012); the task list and status (TASK-01 complete, TASK-02 complete, TASK-03 complete, TASK-04 complete, …); the user\'s own words from this phase\'s rounds.',
+  'Drop: tool output, file contents, reviewer narratives — all on disk.',
+  'After compaction, re-read in full before acting:',
+  '  $TOOLKIT_PATH/core/skills/review.md',
+  '  $TOOLKIT_PATH/core/GATE-PROTOCOL.md',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/pipeline-state.json',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/.awaiting-approval',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/verification.md',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/review-log.md',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/architecture.md',
+  '  .adlc/specs/2026-12/sf/REQ-sf-036-module-registry/tasks/TASK-12-registry-boot.md',
+].join('\n')

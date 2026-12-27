@@ -183,6 +183,13 @@ export type WorktreeEntry = { path: string; branch: string | null; detached: boo
 
 /** A path as compared: forward slashes, no trailing slash, macOS's `/private/var` and `/private/tmp` as `/var` and `/tmp` (G15). */
 export const pathSame = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private\/(var|tmp)(?=\/|$)/, '/$1')
+/**
+ * A path as an ownership key: `pathSame`, letter case folded. Case is folded on every platform, not only on macOS and
+ * Windows (whose file systems ignore it): the mod can't ask which platform it runs on in a test (G16), and two worktrees
+ * of one checkout whose paths differ only in case are not a real layout, so folding never takes a folder it shouldn't.
+ * evidence.ts's `pathKey` folds case on every platform for the same reason.
+ */
+export const ownerKey = (p: string) => pathSame(p).toLowerCase()
 
 /** `git worktree list --porcelain`: blocks split by a blank line, each opened by `worktree <path>`. Unknown lines are skipped. */
 export function parseWorktreeList(text: string): WorktreeEntry[] {
@@ -209,10 +216,10 @@ export function parseWorktreeList(text: string): WorktreeEntry[] {
 
 /** The worktrees whose own vault the scan also reads: not bare, not prunable, not `home` (the vault's checkout); once each. */
 export function worktreeRoots(text: string, home: string): string[] {
-  const seen = new Set([pathSame(home)])
+  const seen = new Set([ownerKey(home)])
   const out: string[] = []
   for (const w of parseWorktreeList(text)) {
-    const key = pathSame(w.path)
+    const key = ownerKey(w.path)
     if (w.bare || w.prunable || !key || seen.has(key)) continue
     seen.add(key)
     out.push(w.path.replace(/\\/g, '/').replace(/\/+$/, ''))
@@ -220,9 +227,9 @@ export function worktreeRoots(text: string, home: string): string[] {
   return out
 }
 
-/** A worktree's copy of a REQ folder is that REQ's own only when its state names the worktree (`worktree` or `workPath`). */
+/** A worktree's copy of a REQ folder is that REQ's own only when its state names the worktree (`worktree` or `workPath`), by `ownerKey`. */
 export const ownsWorktree = (st: PipelineState | null | undefined, root: string): boolean =>
-  !!st && [st.worktree, st.workPath].some(p => typeof p === 'string' && p !== '' && pathSame(p) === pathSame(root))
+  !!st && [st.worktree, st.workPath].some(p => typeof p === 'string' && p !== '' && ownerKey(p) === ownerKey(root))
 
 /** History rows, newest first, filtered the way the Settings tab asks. */
 export function filterItems(items: FlightItem[], mode: 'all' | 'flying' | 'done', author: string | null, text: string): FlightItem[] {
@@ -499,12 +506,14 @@ const SKILL_OF: Record<number, string> = { 1: 'spec', 2: 'architect', 3: 'implem
 export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: GateAsk | undefined, folder: string | undefined, vault: string | null, digestIds: readonly string[] = []): string {
   const inside = !!folder && !!vault && folder.startsWith(vault)
   const rel = folder && vault && inside ? folder.slice(vault.length).replace(/^\/+/, '') : (folder ?? r.id)
-  // BUG-001: a folder outside this vault (a REQ's own worktree) is named by its absolute path, and so are the marker's
-  // vault files, under that worktree's checkout: `.adlc/<rel>` would send a resumed session to the main checkout's copy.
-  const outside = folder && vault && !inside ? folder : null
-  const at = outside ?? `.adlc/${rel}`
+  // BUG-001: a folder outside this vault (a REQ's own worktree) is printed once, by its absolute path, and its files are
+  // listed relative to it: `.adlc/<rel>` would send a resumed session to the main checkout's copy, and an absolute path
+  // on every line ran past the cap. A marker file outside that folder is named under the worktree's checkout.
+  const outside = folder && vault && !inside ? folder.replace(/\/+$/, '') : null
+  const at = `.adlc/${rel}`
   const cut = outside ? outside.lastIndexOf('/.adlc/') : -1
   const root = outside && cut > 0 ? `${outside.slice(0, cut)}/` : ''
+  const own = outside && cut > 0 ? `.adlc/${outside.slice(cut + 7)}/` : null // the folder as its checkout names it
   const skill = r.kind === 'bug' ? 'bugfix' : SKILL_OF[r.phase] ?? 'proceed'
   const vp = st?.phases?.[String(r.phase)]
   const open = (st?.phases?.['4']?.findings ?? []).filter(f => f.id && f.decision !== 'accept').map(f => f.id as string)
@@ -512,22 +521,31 @@ export function compactBrief(r: FlightReq, st: PipelineState | undefined, ask: G
   const tasks = Object.entries(st?.taskStatus ?? {}).sort(([a], [b]) => a.localeCompare(b)).slice(0, 12).map(([k, v]) => `${k} ${v}`)
   const words = (vp?.gates ?? []).map(g => g.note ?? '').filter(Boolean).slice(-3).map(n => `“${n.slice(0, 80)}”`)
   const since = r.waitingSince != null ? ` waiting since ${timeOf(r.waitingSince)}` : ''
-  const files = (ask?.files ?? []).slice(0, 4).map(f => `  ${root}${f.startsWith('.adlc/') ? f : `.adlc/${f}`}`)
+  const marked = (ask?.files ?? []).slice(0, 4).map(f => (f.startsWith('.adlc/') ? f : `.adlc/${f}`))
+  const files = outside
+    ? [ // in the folder: relative to the `Folder:` line; elsewhere in that checkout: absolute
+        ...marked.filter(f => own && f.startsWith(own)).map(f => `    ${f.slice((own ?? '').length)}`),
+        ...marked.filter(f => !(own && f.startsWith(own))).map(f => `  ${root}${f}`),
+      ]
+    : marked.map(f => `  ${f}`)
+  const reread = outside
+    ? [`  Folder: ${outside}`, '    pipeline-state.json', '    .awaiting-approval', ...files]
+    : [`  ${at}/pipeline-state.json`, `  ${at}/.awaiting-approval`, ...files]
   const lines = [
-    `ADLC gate compaction. Resuming ${r.id} (${rel}) at phase ${r.phase} ${r.phaseName}, gate ${st?.currentPhaseGate ?? r.phaseName},${since}. The vault is the record; the summary is not.`,
+    `ADLC gate compaction. Resuming ${r.id} (${outside ? 'in its own worktree, folder below' : rel}) at phase ${r.phase} ${r.phaseName}, gate ${st?.currentPhaseGate ?? r.phaseName},${since}. The vault is the record; the summary is not.`,
     `Keep verbatim: the gate's options and MY READ; open finding ids (${ids.join(', ') || 'none'}); the task list and status (${tasks.join(', ') || 'none'}); the user's own words from this phase's rounds${words.length ? ` (${words.join(' ')})` : ''}.`,
     'Drop: tool output, file contents, reviewer narratives — all on disk.',
     'After compaction, re-read in full before acting:',
     `  $TOOLKIT_PATH/core/skills/${skill}.md`,
     '  $TOOLKIT_PATH/core/GATE-PROTOCOL.md',
-    `  ${at}/pipeline-state.json`,
-    `  ${at}/.awaiting-approval`,
-    ...files,
+    ...reread,
   ]
   let s = lines.join('\n')
   // Over budget: the quoted words go first, then the task list shortens; the re-read list is never cut.
   if (s.length > 1200 && words.length) { lines[1] = (lines[1] ?? '').replace(/ \(“.*”\)\.$/, '.'); s = lines.join('\n') }
   if (s.length > 1200) { lines[1] = (lines[1] ?? '').replace(/\(TASK-[^)]*\)/, `(${tasks.slice(0, 4).join(', ')}${tasks.length > 4 ? ', …' : ''})`); s = lines.join('\n') }
+  // A worktree folder's longer paths: the keep line is cut to fit, never the re-read list (a vault folder is as before).
+  if (s.length > 1200 && outside) { const room = (lines[1] ?? '').length - (s.length - 1200); lines[1] = room > 1 ? `${(lines[1] ?? '').slice(0, room - 1)}…` : ''; s = lines.join('\n') }
   return s.length > 1200 ? s.slice(0, 1199) + '…' : s
 }
 

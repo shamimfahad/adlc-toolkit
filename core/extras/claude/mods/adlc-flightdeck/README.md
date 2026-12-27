@@ -139,15 +139,21 @@ selected one always among them, then `+n more ▾`, which opens the whole list �
 ID, the one shown marked `▸`, scrolled into view; a row opens that REQ's phases. Settings → *show all
 unshipped* puts every unshipped REQ back on the strip.
 
-**REQs in their own worktree (0.12.1).** In worktree mode a REQ's folder lives in its worktree's own
+**REQs in their own worktree (0.12.1, 0.12.3).** In worktree mode a REQ's folder lives in its worktree's own
 `.adlc/`, not the main checkout's. The mod asks `git worktree list` from the vault's checkout at most once
-a minute, off the scan (a changed list rescans), and reads each worktree's `specs/` and `bugs/` too. It
-takes a folder from a worktree only when that folder's `pipeline-state.json` names the worktree
-(`worktree` or `workPath`): each worktree also holds its branch's old copies of other REQs, and those are
-never shown; nor are records there. Bare and prunable worktrees are skipped. When the main checkout has
-the same REQ, one entry shows: the worktree's while its state is active or once it has shipped, else the main checkout's. A
-session opened inside a worktree still sees only that worktree's vault, and `ui aside` must be run from
-the worktree.
+a minute, sooner after a tool call writes into a worktree's vault, runs `git worktree`, or runs a shell command naming a path in a
+worktree's vault (then on the next scan at least 5 s after the last ask, so within about 15 s). No scan or draw waits for it. It walks each worktree's `specs/` and `bugs/` then. It keeps a folder from a
+worktree only when that folder's `pipeline-state.json` names the worktree (`worktree` or `workPath`, letter
+case ignored): each worktree also holds its branch's old copies of other REQs, and those are never shown;
+nor are records there. Bare and prunable worktrees are skipped. Scans read only the folders kept, so 44
+worktrees cost a scan a stat per kept folder. When the main checkout has the same REQ, one entry shows,
+chosen by comparing both: the worktree's copy wins only when its `pipeline-state.json` is newer than the
+main checkout's (the newest of its states and its record), or as new with both still
+running. So a shipped, merged, aborted, archived or record-only main copy stays unless the worktree's state
+moved after it, and a shipped worktree copy hides a running main copy only when it is the newer. A session
+opened inside a worktree reads its own vault plus the main checkout and the sibling worktrees, taking only
+folders whose state names them (in the main checkout, the branch-mode REQs, whose `workPath` is the main
+checkout). `ui aside` must be run from the worktree.
 
 ## The cockpit: `/flight`
 
