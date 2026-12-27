@@ -80,7 +80,7 @@ Use both. They serve different purposes.
 
 **What:** `adlc.mjs` with no arguments prints usage to stdout and exits 0. `adlc-ui.mjs` prints it to stderr and exits 2.
 
-**Where:** `scripts/adlc.mjs:793`, `scripts/adlc-ui.mjs:402`.
+**Where:** `usage()` in `scripts/adlc.mjs`; the missing-verb branch in `scripts/adlc-ui.mjs`.
 
 **Why it's surprising:** Both are "the usage text"; a test that reads one stream passes or fails depending on which layer printed.
 
@@ -169,7 +169,7 @@ Use both. They serve different purposes.
 
 **What:** Pressing a key that isn't drawn throws, and the engine appends unrelated refusals (an unanswered `clock.after`) to the error. `drawn()` carries `press.handle`, a per-run number. `{`${a}${b}`}` and `{a}{b}` draw the same but give different trees. `ui.find({ text })` can match a parent Text. A parity mismatch can surface only as "the file did not load". The heartbeat rescan moves the clock 16 s, so trees from either side of it differ.
 
-**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/parity.test.tsx` (`plain`), `tests/flightdeck.test.tsx:2388`, `tests/aside.test.tsx` (the rescan trigger), `hooks/mapper.tsx` (GateOption label).
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/parity.test.tsx` (`plain`), `tests/aside.test.tsx` (the rescan trigger), `hooks/mapper.tsx` (GateOption label).
 
 **Why it's surprising:** The error text blames the wrong cause, and equal-looking output is not an equal tree.
 
@@ -266,3 +266,69 @@ Use both. They serve different purposes.
 **Don't:** Don't pass `--help` to a subcommand; run `node scripts/adlc.mjs` alone for usage.
 
 **Related:** [[knowledge/gotchas#^g12|G12]], [[knowledge/gotchas#^g14|G14]]
+
+## G23 — `git worktree list` includes the main checkout ^g23
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-27 |
+| REQ | BUG-001 |
+| Component | flightdeck |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `git worktree list --porcelain` lists the main checkout as its first entry, from any worktree. Branch-mode REQs name the main checkout as their `workPath`, so they pass a "state names this worktree" check there too.
+
+**Where:** `parseWorktreeList` and `worktreeRoots` in `core/extras/claude/mods/adlc-flightdeck/hooks/vault.ts`.
+
+**Why it's surprising:** Run from a worktree, "every entry but mine" includes the main checkout, so it is not the same as "the other worktrees".
+
+**Why it exists:** Git treats the main working tree as one of the worktrees.
+
+**Don't:** Don't treat the list as the other worktrees only. Skip the entry for your own checkout by path, and expect branch-mode folders from the main checkout.
+
+**Related:** [[knowledge/lessons/LESSON-BUG-001-1-vault-readers-see-worktrees|L-BUG-001-1]]
+
+## G24 — A throwing hook is skipped in `claude plugin test` ^g24
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-27 |
+| REQ | BUG-001 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** In a mod test, a hook (`on('state.set', …)` etc.) that throws is logged as "hook was skipped" and the call goes on as if the hook were not there.
+
+**Where:** The test engine behind `claude plugin test`; worked around in the `scanFailed` test in `core/extras/claude/mods/adlc-flightdeck/tests/band.test.tsx`.
+
+**Why it's surprising:** Throwing from a stub looks like the obvious way to make the mod's call fail.
+
+**Why it exists:** The engine isolates a faulty hook rather than letting it break the session.
+
+**Don't:** Don't fail a mod action with a throwing hook. Break what it reads instead (for example a sprint file whose `reqs` is not a list).
+
+**Related:** [[knowledge/gotchas#^g18|G18]], [[knowledge/gotchas#^g20|G20]]
+
+## G25 — The flightdeck's `cached()` cuts files at 60 KB ^g25
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-27 |
+| REQ | BUG-001 |
+| Component | flightdeck |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `cached()` returns at most `DOC_MAX` (60,000) characters of a file. One measured `pipeline-state.json` was 77 KB, so `JSON.parse` on a cached read throws.
+
+**Where:** `cached` and `DOC_MAX` in `core/extras/claude/mods/adlc-flightdeck/hooks/register.tsx`.
+
+**Why it's surprising:** The name says "cached", not "truncated".
+
+**Why it exists:** It serves documents drawn on screen, where a cap protects the render.
+
+**Don't:** Never read JSON through `cached()`. Read `pipeline-state.json` with `$.fs.read`, and keep only the fields you need when caching across many folders.
+
+**Related:** [[knowledge/lessons/LESSON-BUG-001-3-newer-run-wins-every-effect|L-BUG-001-3]]

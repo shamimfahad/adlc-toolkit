@@ -67,3 +67,5 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-24] config-migrate | added: autonomy.summary (commented, as the template ships it)
 
 ## [2026-12-24] config-migrate | gitattributes: +plan/risk-register.md, plan/gap-register.md, plan/challenge-log.md
+
+## [2026-12-27] req-shipped | BUG-001-flightdeck-worktree-reqs | the flightdeck reads worktree-mode REQ folders from their own worktree (mod 0.12.3)
