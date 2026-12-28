@@ -4,7 +4,10 @@
 // tests/golden/. The goldens were captured once from the untouched 0.11.0 `hooks/` (REQ-004 TASK-001) and are
 // not regenerated after that: a golden diff is a finding, not a refresh. One exception, a change on purpose:
 // dropping YOU SAID (0.12.2) changes seven cells (req-2-*, bug-2-plan-gate-max-120). Part of that change is
-// capturing them again with `CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. The ship markers below keep
+// capturing them again with `CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. A second one:
+// REQ-005's vertical pane (controls row, navigator Client and details at 120/100/84; REQ list, phases and details stacked
+// at 80 and on the desktop) changes every REQ, BUG, /task and fold cell; the band cells stay as they were. The list is in
+// that REQ's verify-output.md, `## goldens recaptured (REQ-005)`. The ship markers below keep
 // `merged`, as an older toolkit wrote them: the options drawn are the marker's. `drawn()` carries no handlers, so
 // presses are proven by press tests, not here.
 //
@@ -22,13 +25,17 @@
 //     band-running-working-120 — implement in progress, a lane flying, isWorking: true
 //     band-sent-120 — a reply sent, the status says so
 //   REQ gate pages, the open gate on its own tab (story written for that gate, unless `nostory`)
-//     req-<n>-<phase>-gate-max-{120,100,80} for n = 1..5 — the three width classes (≥110 board, 84–109 list, <84 narrow)
-//     req-3-implement-gate-max-120-desktop, req-5-ship-gate-max-120-desktop — desktop: buttons, not links
+//     req-<n>-<phase>-gate-max-{120,100,80} for n = 1..5 — the wide pane at 120 and 100 (details 64 and 52 wide),
+//       the stacked pane at 80 (below narrowAt 84)
+//     req-3-implement-gate-max-84 — the wide pane at narrowAt itself: REQs 18, phases 20, details 42
+//     req-2-architect-gate-max-180, req-4-review-gate-max-180 — details 118 wide: the board pieces (task tree,
+//       plan vs actual, finding picks) that no narrower details draw
+//     req-3-implement-gate-max-120-desktop, req-5-ship-gate-max-120-desktop — desktop: stacked, buttons, not links
 //     req-<n>-<phase>-gate-open-120 for n = 1..5, req-5-ship-gate-open-80 — the open height
-//     req-3-implement-home-80 — narrow list home (the options not on screen)
+//     req-3-implement-home-80 — a stored `home: true` at 80: the stacked pane ignores it, the gate's options show
 //     req-3-implement-gate-max-120-nostory, req-5-ship-gate-max-120-nostory — story absent
 //     req-3-implement-gate-max-120-nogit — implement with no git facts yet
-//     req-4-review-picked-max-{120,80} — review with findings and a pick (compose)
+//     req-4-review-picked-max-{180,120,80} — review with findings and a pick (compose, at 180)
 //     req-3-implement-gate-max-120-compactfirst — the compact-first toggle on, context at 81%
 //     req-3-implement-gate-max-120-working — the gate page while the engine says isWorking
 //   REQ phase tabs that are not an open gate
@@ -42,12 +49,12 @@
 //     task-plan-gate-max-{120,80}, task-plan-gate-open-120, task-ship-gate-max-{120,80}
 //   row budget (ship gate, a 20-file story, WHAT CHANGED unfolded) — each fold outcome of phasePage's floor rule
 //     fold-none-120x400 — nothing folded or dropped
-//     fold-drop-compact-120x21, fold-drop-compact-80x22 — the compact row dropped, the summary kept
+//     fold-drop-compact-120x21, fold-drop-compact-80x21 — the compact row dropped, the summary kept
 //     fold-drop-compact-cut-120x40 — the same, WHAT CHANGED cut to fit with a `… n more rows` line
-//     fold-drop-summary-120x20, fold-drop-summary-80x21 — the compact row and the summary dropped
+//     fold-drop-summary-120x19, fold-drop-summary-80x19 — the compact row and the summary dropped
 //     fold-collapsed-120x14, fold-collapsed-100x15 — the story is one STORY row; compact row and summary back
-//     fold-collapsed-120x12 — the same with compact row and summary dropped; nothing scrolls
-//     fold-scrolls-80x12, fold-scrolls-120x8 — collapsed and still too tall: it scrolls, and the GATE line says so
+//     fold-collapsed-120x11 — the same with compact row and summary dropped; nothing scrolls
+//     fold-scrolls-80x10, fold-scrolls-120x8 — collapsed and still too tall: it scrolls, and the GATE line says so
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 
@@ -304,6 +311,9 @@ for (let n = 1; n <= 5; n++) {
   for (const cols of [120, 100, 80]) cell(`req-${n}-${p}-gate-max-${cols}`, cols, 400, on => reqGate(on, n))
   cell(`req-${n}-${p}-gate-open-120`, 120, 24, on => reqGate(on, n, { layout: { height: 'open' } }))
 }
+cell('req-3-implement-gate-max-84', 84, 400, on => reqGate(on, 3))
+cell('req-2-architect-gate-max-180', 180, 400, on => reqGate(on, 2))
+cell('req-4-review-gate-max-180', 180, 400, on => reqGate(on, 4))
 cell('req-3-implement-gate-max-120-desktop', 120, 400, on => reqGate(on, 3), { surface: 'desktop' })
 cell('req-5-ship-gate-max-120-desktop', 120, 400, on => reqGate(on, 5), { surface: 'desktop' })
 cell('req-5-ship-gate-open-80', 80, 24, on => reqGate(on, 5, { layout: { height: 'open' } }))
@@ -312,7 +322,7 @@ cell('req-3-implement-gate-max-120-nostory', 120, 400, on => reqGate(on, 3, {}, 
 cell('req-5-ship-gate-max-120-nostory', 120, 400, on => reqGate(on, 5, {}, null))
 cell('req-3-implement-gate-max-120-working', 120, 400, on => reqGate(on, 3), { isWorking: true })
 cell('req-3-implement-gate-max-120-nogit', 120, 400, on => reqGate(on, 3, { git: {} }))
-for (const cols of [120, 80]) cell(`req-4-review-picked-max-${cols}`, cols, 400, on => reqGate(on, 4, { picks: { 'REQ-042': { C1: 'fix', M1: 'accept' } } }))
+for (const cols of [180, 120, 80]) cell(`req-4-review-picked-max-${cols}`, cols, 400, on => reqGate(on, 4, { picks: { 'REQ-042': { C1: 'fix', M1: 'accept' } } }))
 cell('req-3-implement-gate-max-120-compactfirst', 120, 400, on => {
   reqGate(on, 3, { layout: { height: 'max', narrow: false, compactFirst: true } })
   on('session.usage', async () => ({ value: { context: { percent: 81 } } }) as never)
@@ -366,13 +376,15 @@ cell('task-plan-gate-open-120', 120, 24, on => taskGate(on, 'plan', { layout: { 
 
 // Row budget: the ship gate with a 20-file story, WHAT CHANGED unfolded, at sizes that force each outcome.
 const folds = (on: On) => reqGate(on, 5, { view: { req: 'REQ-042', tab: 5, sub: { kind: 'page' }, home: false, story: { key: 'REQ-042:ship', open: ['WHAT CHANGED'] } } }, MANY)
-// Sizes found by drawing 8–60 rows at each width on 0.11.0: compact row and summary both stay from 44 rows (120 cols);
-// the compact row goes first, then the summary, then the story collapses (the compact row and summary come back if
-// they fit beside the one STORY row), and below 13 rows (8 at 120) it scrolls.
+// Sizes found by drawing 8–60 rows at each width on 0.11.0, and again (8–26 rows at 80 and 120) for REQ-005: the
+// details are now 64 wide at 120 and 78 at 80, and the rows above them are not in the page budget, so both widths fold
+// alike. The compact row goes first (20–21 rows; from 22, WHAT CHANGED is cut too), then the summary (19), then the
+// story collapses (13–18: the compact row and summary come back beside the one STORY row; 12: the summary only;
+// 11: neither), and below 11 rows it scrolls.
 const FOLDS: [string, number, number][] = [
-  ['none', 120, 400], ['drop-compact', 120, 21], ['drop-compact-cut', 120, 40], ['drop-compact', 80, 22],
-  ['drop-summary', 120, 20], ['drop-summary', 80, 21], ['collapsed', 120, 14], ['collapsed', 120, 12], ['collapsed', 100, 15],
-  ['scrolls', 80, 12], ['scrolls', 120, 8],
+  ['none', 120, 400], ['drop-compact', 120, 21], ['drop-compact-cut', 120, 40], ['drop-compact', 80, 21],
+  ['drop-summary', 120, 19], ['drop-summary', 80, 19], ['collapsed', 120, 14], ['collapsed', 120, 11], ['collapsed', 100, 15],
+  ['scrolls', 80, 10], ['scrolls', 120, 8],
 ]
 for (const [name, cols, rows] of FOLDS) cell(`fold-${name}-${cols}x${rows}`, cols, rows, folds)
 
