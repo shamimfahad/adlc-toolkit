@@ -99,8 +99,9 @@ if the engine refuses (the command is not installed here, or a limit), a toast s
 The context ring (`◔ 30%`, before `resume` and `⤢`) is described under *The context ring* below.
 `[-]` is the engine's own mark (ctrl+x ctrl+a): it collapses the band.
 
-**open** — the summary: the header, the tabs, the GATE line, the story's IN ONE BREATH, a `⤢ FINDINGS · …`
-line naming what the phase page holds, and the gate's options. **max** — the story and the evidence too,
+**open** — the summary: the controls row, the REQs in flight and the phases (see *The cockpit: three columns*),
+and the phase page's GATE line, the story's IN ONE BREATH, a `⤢ FINDINGS · …` line naming what the phase page
+holds, and the gate's options. **max** — the story and the evidence too,
 folded to fit the band so the options stay in it (see *Fold to fit*). A gate whose story was written for
 it opens the band at **max**: the first time the vault scan sees that gate round (a new marker), an
 `open` band goes to full height; shrink it to `open` and it stays there for that round. A band collapsed
@@ -111,33 +112,40 @@ keys, with its `n more` row), and the GATE line says so — after the story has 
 here removes the band (the engine's own `[-]` and `/flight band` do).
 
 ```
-✈ REQ-sf-033 ✓ ship · REQ-sf-034 ● review · REQ-sf-035 ○ spec  ◔ 30% · history · settings · ⤢ · ×
-1 spec ✓          2 architect ✓     3 implement ✓      4 review ●         5 ship ○
-approve · 1 round approve · 2 rounds 2 rounds · viewed… 15 findings · 7 n… opens after review
-GATE ● awaiting — review · round 1
-…the phase page
+✈ ‹ REQ › ‹ phase ›                                     ◔ 30% · history · settings · ⤢ · ×
+IN FLIGHT · 3          PHASES                    GATE ● awaiting — review · round 1
+  REQ-sf-033 ✓           1 spec ✓                …the phase page
+  vertical pane            approve · 1 round
+▸ REQ-sf-034 ●           2 architect ✓
+  findings grid            approve · 2 rounds
+  REQ-sf-035 ○           3 implement ✓
+history · 12           ▸ 4 review ●
+                           15 findings · 7 need…
+                         5 ship ○
+                         click: ↑↓ ←→ ⏎
 ```
 
-Level 1 is the REQ strip and the global views: `✈`, one chip per REQ in flight by ID number (the
-current one highlighted), then the context ring, `history` and `settings`, which sit above the phases
-and toggle back to them. `✈` goes to the REQ in flight: while a sprint runs, its first member still flying; else the REQ this
-session is flying; else the first one at a gate.
-Level 2 is the five phase tabs, each with a one-line status under it from 110 columns. No key
-hints in either header.
+The top row is the controls (0.13.0): `✈` goes to the REQ in flight (while a sprint runs, its first member still
+flying; else the REQ this session is flying; else the first one at a gate); `‹ REQ ›` steps to the previous or next
+REQ in flight on this machine by ID, `‹ phase ›` to the previous or next phase, both stopping at the ends. Then the
+context ring, `history` and `settings`, which toggle back to the phases. No key hints in the header. Under it, the
+REQs, the phases and the phase page: in three columns, or stacked (see *The cockpit: three columns*). History,
+settings and the whole REQ list still draw the REQs as chips across the top row.
 
 ### In flight
 
 A REQ is in flight when it has started (past phase 0), is not shipped, merged or aborted, and either has not
 reached its last phase (ship, or a BUG's last) or is waiting at a gate — so a REQ at the ship gate stays
-on the strip, and the band stays up for it. Everything else is History, whatever sprint registries it
+in the list, and the band stays up for it. Everything else is History, whatever sprint registries it
 still carries. The run ends at the ship gate's `approve`: `pipeline-state.json` then says
 `status: "shipped"`, and the item is History at once (0.12.2). So is one approved under an older toolkit,
 whose ship gate is cleared with no `status`, and one it marked `prState: "merged"`. Merging or closing the
 PR changes nothing here.
-`k at gate` counts in-flight REQs with a marker. Chips never shrink: as many as fit the width, the
-selected one always among them, then `+n more ▾`, which opens the whole list — every REQ in flight by
-ID, the one shown marked `▸`, scrolled into view; a row opens that REQ's phases. Settings → *show all
-unshipped* puts every unshipped REQ back on the strip.
+`k at gate` counts in-flight REQs with a marker. The cockpit lists them by ID, the one shown marked `▸` and
+always among those drawn; the rest are counted as `+n more` (in the stacked layout a button that opens the whole
+list — every REQ in flight, scrolled to the one shown; a row opens that REQ's phases). On history and settings the
+chips never shrink: as many as fit the width, then `+n more ▾`, which opens the same list. Settings → *show all
+unshipped* puts every unshipped REQ back in the list.
 
 **REQs in their own worktree (0.12.1, 0.12.3).** In worktree mode a REQ's folder lives in its worktree's own
 `.adlc/`, not the main checkout's. The mod asks `git worktree list` from the vault's checkout at most once
@@ -161,6 +169,39 @@ checkout). `ui aside` must be run from the worktree.
 full height; `/flight close` collapses it to its row; `/flight toggle` switches; `/flight
 history` / `settings` open those views; `/flight debrief` (or `/flight debrief REQ-079`) opens the
 REQ's live phase page at full height with the story's first section unfolded (see *The story at the gate*).
+
+### The cockpit: three columns
+
+Since 0.13.0 the open cockpit reads left to right under its controls row: the REQs in flight, the phases of the one
+shown, then that phase's page (the details). There are no phase tabs and no REQ chips above them any more.
+
+- **Widths.** The band's columns, less 2 for its frame, are split: REQs a fifth (18–28 columns), phases about a
+  quarter (20–30), a one-column gap after each, and the details take the rest. At 84 band columns that is
+  18 · 20 · 42, at 120 it is 24 · 28 · 64, at 180 it is 28 · 30 · 118.
+- **A page lays out for the details column, not the band.** Wherever this README says "from 110 columns" about a
+  page (the options in a row, the Debrief board, the files' `what · why`, the questions as two cells), it means the
+  details' width. At 120 band columns the details are 64 wide, so a page takes its narrow forms; the wide ones
+  come back from about 180.
+- **The REQ column**: `IN FLIGHT · n`, then each REQ as its id and glyph with its title under it (at most two dim
+  lines), as many whole REQs as fit the band's height, the one shown among them, then `+n more` and
+  `history · n`. A REQ whose folder is not on this machine is dimmed and says so; it does not open.
+- **The phase column**: `PHASES`, then each phase as `n name glyph` with its result wrapped under it: the last
+  decision and rounds, findings that need a call at review, the viewed count at implement and review. Ids, names
+  and results wrap; nothing is cut with `…`.
+- **Click a row** to open it: a REQ opens its live phase, a phase opens its page in the details.
+- **Arrow keys, after a click.** The two lists are one region (a `Client`; the toolkit's ADR-006), and the engine
+  sends keys to it only once you have clicked into it. Then `↑` `↓` move the highlight in a column, `←` `→` or `tab`
+  switch column, and `return` opens the highlighted row. Letters are never taken there, so a stray key cannot
+  answer a gate. `Escape` hands the focus back. The hint `click: ↑↓ ←→ ⏎` sits under the phases.
+- **Keyboard only**: ctrl+x tab focuses the band; Tab then walks `✈`, `‹ REQ ›`, `‹ phase ›` and the page's
+  buttons, and Enter presses one.
+
+**When it stacks.** The cockpit draws one column, top to bottom, when the band is below *narrow below* (84
+columns by default), when the details would be under 36 columns, in the desktop app (any surface but the terminal),
+and for the rest of the session after the navigator region faults. Then it is the controls row; the REQ list, at
+most five rows round the one shown and then a `+n more` button that opens the whole list; the phases with their
+results; a rule; and the details at the full width. Nothing hides anything else: the cockpit scrolls past the lists.
+The rows are buttons: click them, or Tab / Enter once the band has focus.
 
 ### A phase tab
 
@@ -265,7 +306,7 @@ it does not hide the context ring.
 
 How full the context is, on every header: `○` under 13%, `◔` under 38%, `◑` under 63%, `◕` under 88%,
 `●` above, with the percent beside it (`◔ 30%`), narrow mode included. It sits before `history` on the
-REQ strip, and before `resume` / `⤢` on the one-row band. It turns amber at or past *compact at*. It shows
+cockpit's top row, and before `resume` / `⤢` on the one-row band. It turns amber at or past *compact at*. It shows
 whenever the engine reports a percent; the percent is asked at most every 5 seconds, and drops at once
 after a compaction.
 
@@ -324,7 +365,7 @@ one small diagram per section. The page reads that file; it never writes it.
 - **YOUR SUMMARY** (ship) shows only for an item whose trail holds a summary an older `/wrapup` asked for:
   beside SAY IT TO YOUR LEAD from 110 columns, under it below, with which of the changed files it names
   and the ones it does not mention, in amber.
-- **Widths.** From 110 band columns the Debrief board: heads in an 18-column gutter, the story beside
+- **Widths.** From 110 columns of page width (the details column's, in three columns) the Debrief board: heads in an 18-column gutter, the story beside
   them. Below 110 the narrow board: one row per section, `HEAD  gist ›`, one unfolded in place (the
   first at first); press a row to unfold it, `×` to fold it. Section heads are click only.
 - **Open height** shows the GATE line, the story's head and IN ONE BREATH (with no `×`: it is the one
@@ -349,12 +390,11 @@ scrolls is checked by `claude plugin test` and by Claude Code 2.1.318's live run
 
 ### Narrow
 
-Below 84 band columns (Settings → *narrow below*) the chips shrink to their number (`034 ●`),
-`history` / `settings` to `h` / `s`, and the tab row becomes a **list home**: one row per phase —
-its state, the last decision and rounds, findings that need a call at review, the viewed count at
-implement and review. The open gate's row takes the focus. A row opens
-its page in the list's place with `‹ back` at its top left — the only back control there is.
-The rows have no key; click them, or Tab / Enter once the band has focus.
+Below 84 band columns (Settings → *narrow below*) the cockpit stacks (see *The cockpit: three columns*),
+`history` / `settings` shrink to `h` / `s`, and the chips on history and settings to their number (`034 ●`).
+Before 0.13.0 the phases became a list home there, and a row opened its page in the list's place with `‹ back`;
+both are gone: the stacked cockpit always shows the page under the lists. `‹ back` now appears only over something opened
+from a page (a diff, a file, a diagram's source, a gate card, an agent), to return to the page.
 
 IDs are read whole: `REQ-sf-033` (a `prefixed` vault) is never `REQ-033`, and `L-REQ-035-1` (a
 lesson) is not `REQ-035`. A prompt that names an id the vault does not hold leaves the focus alone.
@@ -391,8 +431,8 @@ as your reply (with its address), *edit first* puts it in the prompt box instead
 By ID number; every row opens that REQ's phases, the one shown is marked `▸` and scrolled into view.
 Every REQ and BUG the vault knows — folders in flight on this clone, kept folders, and the
 committed records of finished work (so teammates' shipped items appear with their author and
-month from a partitioned vault). Filter by state, author, text. Pick one and the tabs
-retarget to it; it shows as the selected chip. The band's row keeps pointing at the REQ this
+month from a partitioned vault). Filter by state, author, text. Pick one and the phases and the page
+retarget to it; it shows as the REQ marked `▸` in the list. The band's row keeps pointing at the REQ this
 session is flying.
 
 ### Keys
@@ -405,6 +445,11 @@ the gate's options by position (they skip `c`, `m`, `h` and `s`, so nothing in o
 opens a diagram's source. No band Button has a digit: the
 engine presses one from an empty prompt. The keys are `KEYS` in `hooks/register.tsx` and `OPTION_KEYS` in
 `hooks/surfaces.ts` (the builder hands the letters out).
+
+The one place arrow keys work is the three-column cockpit's REQ and phase lists, after you click into them:
+`↑` `↓` `←` `→` `tab` `return`, as in *The cockpit: three columns*. While they hold the focus the letters above
+do nothing; `Escape` hands the focus back. No letter steps a phase or a REQ: use `‹ phase ›` / `‹ REQ ›`, a row,
+or Tab / Enter.
 
 ### Settings
 
@@ -445,8 +490,8 @@ renderer has to follow the same conventions:
 
 | Component | Also draws |
 |---|---|
-| `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the level-1 row (the `ReqStrip` is its left half) with `history · settings · ⤢/⤡ · ×`, then the `PhaseStrip` or a rule |
-| `PhaseStrip` | the wide tabs, or the list home below *narrow below* |
+| `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the top row with `history · settings · ⤢/⤡ · ×`: on a phase, the controls (`✈ ‹ REQ › ‹ phase ›`, no chips) and, when stacked, the `PhaseStrip` list under it; on history, settings and the REQ list, the `ReqStrip` chips as its left half and a rule under it (0.13.0) |
+| `PhaseStrip` | the stacked cockpit's phase list, each result wrapped under its row; its wide tab form is no longer drawn by the cockpit (0.13.0) |
 | `GateCard` | the GATE line (from `/v/root`: glyph, tone, text), SO FAR, the story and blocks in page order, Claude's note, the rule, then the sent line or the card: summary, stacked options, the recommended option's consequence, the standard-options note, the `[⟳ compact first]` row |
 | `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt (its head, then the address) instead of sending |
 | `FindingsGrid` | the compose row: `send “…”` and `edit first` |
@@ -454,6 +499,13 @@ renderer has to follow the same conventions:
 
 The STORY head rows, `story-tab`, `story-collapsed` and the `evidence` row at open height are still
 drawn by `register.tsx` and handed to the `GateCard` through `ctx.chrome`.
+
+**The navigator is not a surface** (0.13.0, the toolkit's ADR-006). In three columns the REQ and phase lists are
+drawn by `hooks/navigator.tsx`, a `Client` region, from plain data (`FlightNav` in `hooks/model.ts`: at most 100
+REQs and titles of 120 characters, because the engine drops the whole band tree when a Client's props pass 100,000
+characters). It answers only by posting `{ kind: 'pick', req }` or `{ kind: 'tab', tab }`; `navPost` checks each post
+(a REQ id on the deck, a tab 1 to 5, nothing else) before the mod acts on it, and a fault in the region stacks the
+cockpit for the rest of the session (`navFault`). The details column stays on the A2UI path above.
 
 **FileLink** draws and opens exactly as 0.11.0's file links do: an editor hyperlink in the terminal, a
 `code -g` button in the desktop app. It does **not** mark the file viewed, although the catalog says a
@@ -473,12 +525,15 @@ for a bad wait) clears the queue there and then. A clock that throws or rejects 
 being asked for; if it failed for the queue and fails again for a later trigger, the queue counts as lost.
 The queue lives in `hooks/model.ts` (`scanQueue`), so its tests drive the clock by hand.
 
-**Proof.** `tests/golden/` holds 67 drawn trees captured from 0.11.0 before any of this changed (REQ,
-BUG and `/task` pages, every tab state, every width class, every fold, the band rows), and
-`tests/parity.test.tsx` checks today's tree equals each one. A golden that differs is a bug to fix,
-never a file to refresh — unless a release changes what a page draws on purpose. Dropping `YOU SAID` (0.12.2)
-changes seven cells (`req-2-*`, `bug-2-plan-gate-max-120`): part of that change is capturing them again with
-`CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. `node tests/golden/capture.mjs` captures them again in a temporary copy and
+**Proof.** `tests/golden/` holds 71 drawn trees (REQ, BUG and `/task` pages, every tab state, every width
+class, every fold, the band rows), and `tests/parity.test.tsx` checks today's tree equals each one. A golden
+that differs is a bug to fix, never a file to refresh — unless a release changes what a page draws on purpose.
+They were captured from 0.11.0 before any of this changed; two releases since have recaptured cells on purpose,
+with `CAPTURE=1 node tests/golden/capture.mjs` on a machine that can run the suite. Dropping `YOU SAID` (0.12.2)
+changed seven cells (`req-2-*`, `bug-2-plan-gate-max-120`). The three-column cockpit (0.13.0) recaptured every
+cockpit cell (56; the six `band-*` rows are unchanged), added nine (three at 180 columns, which still draw the
+picks, the compose row, plan vs actual and the task tree, one at 84, and five fold cells moved to sizes that
+keep their named outcome) and retired the five old fold cells. The full list is in REQ-005's record. `node tests/golden/capture.mjs` captures them again in a temporary copy and
 says whether they are byte-identical (`CAPTURE=1` rewrites them, for a change like that). `tests/golden/buttons.json`
 lists every keyed Button in the goldens; `buttons.test.mjs` (run by the toolkit's hook suite) fails when
 a Button is pressed by no test. The toolkit's hook suite (`node --test tests/hooks/*.test.mjs`, from the
@@ -574,11 +629,12 @@ adlc-flightdeck/
   hooks/surfaces.ts    pure builder: the band and page surfaces as A2UI messages, their layout arithmetic, Claude's note's rows
   hooks/a2ui.ts        pure processor: apply(state, message) folds A2UI messages into surfaces
   hooks/mapper.tsx     one adapter per catalog component: surfaces to engine elements, closures from ctx
+  hooks/navigator.tsx  the three-column cockpit's REQ and phase lists: a Client region (arrow keys after a click), posts only
   hooks/aside.ts       pure, no imports: the checks on Claude's note (a copy of adlc-ui.mjs's rules)
   hooks/theme.ts       no imports: the palette and the story's gutter, shared by the builder and the mapper
   types/index.d.ts     the $.state contract
   tests/               claude plugin test .
-  tests/golden/        0.11.0's drawn trees (never regenerated), capture.mjs, buttons.json and buttons.test.mjs
+  tests/golden/        the drawn trees (0.11.0's, recaptured only on purpose: 0.12.2, 0.13.0), capture.mjs, buttons.json and buttons.test.mjs
 ```
 
 `claude plugin validate .` · `claude plugin test .` · `tsc -p .` once the engine has laid the types.

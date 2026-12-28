@@ -6,6 +6,16 @@ Labels used below: **[breaking]** needs action on update, **[protocol]** changes
 
 ## [Unreleased]
 
+### The cockpit in three columns: REQs, phases, then the details (`adlc-flightdeck` v0.13.0) **[tooling]**
+
+The open flightdeck stacked REQ chips, a row of phase tabs and the page on top of each other. The tabs' one-line results were cut short, the chips ran out of room, and below 84 columns the phases replaced the page behind a `‹ back`.
+
+- **Three columns.** Under one controls row (`✈ ‹ REQ › ‹ phase ›`, the ring, history · settings · ⤢ · ×) the cockpit reads left to right: the REQs in flight with their titles, the five phases with their results wrapped under them, nothing cut with `…`, then the phase's page. At 120 columns that is 24 · 28 · 64; the page lays out for its own column, so at 120 it takes its narrow forms and from about 180 its wide ones.
+- **Arrow keys in the lists.** The two lists are one `Client` region (ADR-006, the decision record for this design), the only place the engine sends arrow keys. Click into it, then `↑` `↓` move, `←` `→` or `tab` switch column, `return` opens; a click on a row opens it straight away; `Escape` hands the focus back. Letters are never taken there, so a stray key cannot answer a gate. Without the mouse: ctrl+x tab, then Tab through `✈`, `‹ REQ ›`, `‹ phase ›`. The region's posts are checked before use (a REQ on the deck, a tab 1 to 5), and its props are capped at 100 REQs because the engine drops the whole band past 100,000 characters of props.
+- **Stacked when it does not fit.** Below *narrow below* (84), when the page would be under 36 columns, in the desktop app, and after the region faults, the cockpit is one column: the controls row, at most five REQs round the one shown and a `+n more` that opens the rest, the phases, a rule, then the page at full width. The list home and its `‹ back` are gone, so a gate's option letters work at every width.
+- **Proof.** 56 cockpit goldens recaptured on purpose and nine cells added (three at 180 columns keep the picks, compose row, plan vs actual and task tree drawn; one at 84; five fold cells moved to sizes that keep their outcome); five retired; the six band goldens unchanged, 71 in all. Mod tests 562. Mod README *The cockpit: three columns*; gotcha G19 lists what was recaptured.
+- **On update:** update the mod (`/plugin` → adlc-mods → update). Nothing to migrate; a saved view from 0.12 opens on its phase as before.
+
 ### Replies say what they answer, nothing is asked, and the run ends at ship (`adlc-flightdeck` v0.12.2) **[protocol]** **[tooling]**
 
 In a sprint, pressing `approve` in the flightdeck did not say which pipeline or which gate it answered. The predict and summary questions interrupted the work for text few people wanted to write. And the run stayed open after the last gate, waiting for a `merged` reply that wrote to the vault after the PR had already gone.
