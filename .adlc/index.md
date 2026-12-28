@@ -13,6 +13,7 @@ A table of contents for the vault, built from the files themselves. Each row lin
 |---|---|---|---|---|---|
 | REQ-003 | [[specs/2026-11/sf/REQ-003-a2ui-contract|A2UI contract: lock the catalog, add `adlc.mjs ui`]] | ready-to-merge | /proceed | — | `specs/2026-11/sf/REQ-003-a2ui-contract.md` |
 | REQ-004 | [[specs/2026-12/sf/REQ-004-a2ui-renderer|flightdeck draws through the A2UI catalog (mod 0.12.0)]] | ready-to-merge | /proceed | — | `specs/2026-12/sf/REQ-004-a2ui-renderer.md` |
+| REQ-005 | [[specs/2026-12/sf/REQ-005-flightdeck-vertical-pane|flightdeck vertical pane]] | in flight — phase 2 (cleared) | — | — | `specs/2026-12/sf/REQ-005-flightdeck-vertical-pane/` |
 | BUG-001 | [[bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs|The flightdeck can't see a REQ whose folder lives only in its worktree]] | shipped | /bugfix | 2026-12-27 | `bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs.md` |
 
 ## ADRs
@@ -24,6 +25,7 @@ Full ledger with supersession chains: [[decisions]].
 | ADR-001 | [[architecture/adr-001-tiered-vault-loading|Tiered vault loading for reflector and architect]] | accepted | (not recorded — created 2026-07-22; implemented in 1.9.0) |
 | ADR-004 | [[architecture/adr-004-zero-dep-a2ui-checker|A hand-written A2UI checker; ajv only as a conformance probe]] | accepted | 2026-11-25 (accepted at REQ-003's architect gate) |
 | ADR-005 | [[architecture/adr-005-mod-a2ui-mapper|The flightdeck mod draws through its own A2UI mapper, built per render, proven by golden trees]] | accepted | 2026-12-10 (accepted at REQ-004's architect gate) |
+| ADR-006 | [[architecture/adr-006-pane-navigator-client|The pane's REQ and phase lists are a Client navigator; details stay on the mapper]] | accepted | 2026-12-28 (accepted at REQ-005's architect gate) |
 
 ## Concepts
 

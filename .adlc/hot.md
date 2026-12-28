@@ -69,3 +69,9 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-24] config-migrate | gitattributes: +plan/risk-register.md, plan/gap-register.md, plan/challenge-log.md
 
 ## [2026-12-27] req-shipped | BUG-001-flightdeck-worktree-reqs | the flightdeck reads worktree-mode REQ folders from their own worktree (mod 0.12.3)
+
+## [2026-12-28] task-escalated-to-proceed | REQ-005-flightdeck-vertical-pane | needs a catalog-or-ADR-005 decision; ~6+ files; pane goldens recaptured
+
+## [2026-12-28] work-path-set | REQ-005-flightdeck-vertical-pane | branch at /Users/shamimfahad/code/adlc-toolkit (from feat/debrief-in-the-gate)
+
+## [2026-12-28] architect-gate-cleared | REQ-005-flightdeck-vertical-pane | ADR-006 accepted, AC2 amended
