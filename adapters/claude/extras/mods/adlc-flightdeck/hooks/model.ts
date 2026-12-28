@@ -929,3 +929,81 @@ export function scanQueue(lostMs: number) {
   }
   return { trigger, isQueued: () => queued }
 }
+
+// ---------- the wide pane: three columns, and the navigator's props and posts (REQ-005, ADR-006) ----------
+
+/** The details column's floor: under this the pane stacks instead (architecture.md Approach 1). */
+export const DETAILS_MIN = 36
+/** The navigator Client's key in the band: what `e.element` carries at `ui.message` and `ui.fault`. */
+export const NAV_KEY = 'nav'
+/** Its module as the engine names it: the path under the plugin's folder, not the literal `./navigator.tsx`. */
+export const NAV_MODULE = 'hooks/navigator.tsx'
+
+/** The pane's widths at a band width: the frame's inner width, the three columns, and whether they fit. */
+export type PaneWidths = { W: number; rw: number; pw: number; dw: number; fits: boolean }
+
+const clampTo = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+/**
+ * `W` is the frame's inner width (the band less its paddingX). REQs `rw`, phases `pw`, a one-column gap after each,
+ * the details the rest (84 → 18 + 20 + 42; 120 → 24 + 28 + 64). `fits`: from `narrowAt` up, with the details at least
+ * DETAILS_MIN wide. Whether the navigator may be drawn at all (terminal, not faulted) is the caller's.
+ */
+export function paneWidths(bodyColumns: number, narrowAt: number): PaneWidths {
+  const W = Math.max(30, bodyColumns - 2)
+  const rw = clampTo(Math.round(W * 0.2), 18, 28)
+  const pw = clampTo(Math.round(W * 0.24), 20, 30)
+  const dw = W - rw - pw - 2
+  return { W, rw, pw, dw, fits: bodyColumns >= (narrowAt || 84) && dw >= DETAILS_MIN }
+}
+
+/** One REQ row of the navigator: its id, glyph and colour, title, and whether it can be opened here. */
+export type NavReq = { id: string; glyph: string; color: string; title: string; here: boolean }
+/** One phase row: number, name, glyph and colour, and its result (phaseLine), wrapped under it. */
+export type NavPhase = { n: number; name: string; glyph: string; color: string; result: string }
+/**
+ * At most this many REQs ride the navigator's props (a window round the one shown), each title at most NAV_TITLE_MAX
+ * long. A Client's props past 100,000 characters serialized make the engine refuse the whole band tree, not just the
+ * Client: the pane would vanish. The navigator draws only `rows` lines of them anyway.
+ */
+export const NAV_REQS_MAX = 100
+export const NAV_TITLE_MAX = 120
+/**
+ * The navigator's props: plain data only (a Client's props carry no closures). `sel` is what the pane shows (the
+ * hooks module's view); `rows` caps the REQ column's lines (L-REQ-004-5); `col` is where the highlight starts;
+ * `total` counts every REQ in flight, `reqs` being the window of them that rides along (NAV_REQS_MAX).
+ */
+export type FlightNav = {
+  reqs: NavReq[]
+  total: number
+  history: number
+  phases: NavPhase[]
+  sel: { req: string | null; tab: number }
+  col: 'reqs' | 'phases'
+  widths: { rw: number; pw: number }
+  rows: number
+}
+/** A `ui.fault` that is the navigator's own (its key and module): the pane stacks from then on (ADV-006). */
+export const navFault = (e: { element: unknown; module: unknown }) => e.element === NAV_KEY && e.module === NAV_MODULE
+/** The window of `n` items that rides the props: up to `max`, the one at `at` among them, centred where it can be. */
+export function windowOf(n: number, at: number, max: number): { from: number; to: number } {
+  const from = Math.max(0, Math.min(Math.max(0, at) - Math.floor(max / 2), n - max))
+  return { from, to: Math.min(n, from + max) }
+}
+/** What the navigator posts: open a REQ, or a phase of the one shown. */
+export type NavPost = { kind: 'pick'; req: string } | { kind: 'tab'; tab: 1 | 2 | 3 | 4 | 5 }
+
+/**
+ * A `ui.message` as a navigator post, or null. The post came from code, so it is input to check, not a fact: only the
+ * `nav` Client of this plugin's navigator module, only `{ kind: 'pick', req }` with a REQ id in `ids`, or
+ * `{ kind: 'tab', tab }` with a whole 1..5, and no other key. Anything else is null (the hook passes it on).
+ */
+export function navPost(e: { element: unknown; module: unknown; data: unknown }, ids: readonly string[]): NavPost | null {
+  if (e.element !== NAV_KEY || e.module !== NAV_MODULE) return null
+  const d = e.data
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null
+  const o = d as Record<string, unknown>
+  const keys = Object.keys(o).sort().join(',')
+  if (o.kind === 'pick' && keys === 'kind,req' && typeof o.req === 'string' && ids.includes(o.req)) return { kind: 'pick', req: o.req }
+  if (o.kind === 'tab' && keys === 'kind,tab' && typeof o.tab === 'number' && Number.isInteger(o.tab) && o.tab >= 1 && o.tab <= 5) return { kind: 'tab', tab: o.tab as 1 | 2 | 3 | 4 | 5 }
+  return null
+}

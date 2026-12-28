@@ -472,7 +472,7 @@ const written = async ($: Parameters<TestBody>[0], w: W, f: DiskFile | null) => 
 }
 const PAGE = (surface: 'terminal' | 'desktop' = 'terminal', rows = 400) => ({
   plugin: 'adlc-flightdeck', surface, component: 'AbovePrompt' as const,
-  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: rows, bodyColumns: 120, scroll: { offset: 0, bodyRows: rows - 1 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: rows, bodyColumns: surface === 'terminal' ? 180 : 120, scroll: { offset: 0, bodyRows: rows - 1 }, view: {} },
 })
 const plain = (x: unknown): unknown =>
   JSON.parse(JSON.stringify(x, (k, v: unknown) => (k === 'press' && v && typeof v === 'object' ? { ...(v as object), handle: undefined } : v)))

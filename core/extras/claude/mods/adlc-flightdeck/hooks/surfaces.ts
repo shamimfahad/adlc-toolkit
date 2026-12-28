@@ -6,8 +6,11 @@
 // One surface, two forms, by the band's height:
 //   band          Band › StatusLine (✈ REQ · phase · status · n in flight · n at gate) + ContextMeter (the ring);
 //                 the Band adapter draws `resume` and ⤢ from the bound data.
-//   open, max     Band › ReqStrip (✈, the chips, `+n more`) + ContextMeter + PhaseStrip (the tabs, or the narrow list
-//                 home); the Band adapter draws history · settings · ⤢/⤡ · × and the rule from the bound data.
+//   open, max     Band › ReqStrip (✈, the chips, `+n more`) + ContextMeter (+ PhaseStrip tabs); the Band adapter
+//                 draws history · settings · ⤢/⤡ · × and the rule from the bound data (history, settings, the REQ list).
+//                 The wide pane (REQ-005) takes the `controls` form: Band › ContextMeter only, the adapter drawing
+//                 ✈, `‹ REQ ›`, `‹ phase ›` and the right-hand controls, with no chips and no rule. The stacked pane
+//                 (TASK-007) takes the `list` form: that controls row, then PhaseStrip's list (a rule, a row per phase).
 import type { FlightBandState, FlightBlocked, FlightGit, FlightHeight, FlightOption, FlightStripEntry, FlightTab, FlightTouched } from '../types'
 import { ALLOWED, CATALOG_ID, type AsideResult } from './aside'
 import {
@@ -47,7 +50,7 @@ export type BandRowView = BandCommon & {
 /** One phase tab: its number, name, glyph state, and its one-line status (empty when not drawn). */
 export type PhaseTab = { n: number; name: string; state: string; status: string }
 
-/** The opened band's head: the chips, the right-hand controls, and the phase tabs or the narrow list home. */
+/** The opened band's head: the chips (or ✈ and the step Buttons), the right-hand controls, and the phase tabs or list. */
 export type BandHeadView = BandCommon & {
   height: Exclude<FlightHeight, 'band'>
   /** The band's own width less its padding (`W` in cockpit()). */
@@ -57,8 +60,13 @@ export type BandHeadView = BandCommon & {
   strip: FlightStripEntry[]
   reqId: string | null
   tab: FlightTab
-  /** `tabs`: the five tabs (wide); `list`: the narrow list home; null: neither (a fixed tab, or a narrow phase page). */
-  phaseForm: 'tabs' | 'list' | null
+  /**
+   * `tabs`: the five tabs; `list` (REQ-005 TASK-007, the stacked pane): the controls row, then the phases as a list
+   * (no chips: cockpit() draws the vertical REQ list between them); null: neither (a fixed tab: chips and a rule);
+   * `controls` (REQ-005, the wide pane): the controls row only — ✈, `‹ REQ ›`, `‹ phase ›`, then history · settings ·
+   * ⤢/⤡ · × — with no chips and no rule: the navigator beside the details lists the REQs and phases (ADV-005).
+   */
+  phaseForm: 'tabs' | 'list' | 'controls' | null
   phases: PhaseTab[]
   /** The tab in view (0 on a fixed tab). */
   current: number
@@ -114,6 +122,21 @@ export function buildBandHead(v: BandHeadView) {
     phase: narrow ? null : s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine',
     state: chipState(s), cur: onPhases && s.id === v.reqId, here: s.here,
   }))
+  if (v.phaseForm === 'controls' || v.phaseForm === 'list') {
+    // REQ-005: no chips in either pane. `controls` is the row alone; `list` (TASK-007, the stacked pane) adds the
+    // PhaseStrip's list form under it, and cockpit() puts the vertical REQ list between the two.
+    const list = v.phaseForm === 'list'
+    return message([
+      { id: 'root', component: 'Band', state: v.state, expandable: true, children: list ? ['meter', 'phases'] : ['meter'] },
+      { id: 'meter', component: 'ContextMeter', pct: { '@path': '/pct' }, showCompact: true },
+      ...(list ? [{ id: 'phases', component: 'PhaseStrip', phases: { '@path': '/phases' }, current: { '@path': '/current' }, action: { event: { name: 'phase.go' } } }] : []),
+    ], {
+      height: v.height, width: W, narrow, phaseForm: v.phaseForm,
+      nav: { history: v.tab === 'history', settings: v.tab === 'settings' },
+      ...(list ? { phases: v.phases, current: v.current, onPage: v.onPage } : {}),
+      ...ring(v),
+    })
+  }
   const components: Record<string, unknown>[] = [
     { id: 'root', component: 'Band', state: v.state, expandable: true, children: v.phaseForm ? ['strip', 'meter', 'phases'] : ['strip', 'meter'] },
     { id: 'strip', component: 'ReqStrip', reqs: { '@path': '/chips' }, selected: { '@path': '/selected' }, action: { event: { name: 'req.pick' } } },

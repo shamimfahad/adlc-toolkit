@@ -4,7 +4,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { FlightDeck, FlightGit, FlightItem, FlightLane } from '../types'
 import { apply, emptyState } from '../hooks/a2ui'
 import { acCheckOf, blastRadius, findingsOf, parseTask, planVsActual } from '../hooks/evidence'
-import { ADAPTERS, mapSurface } from '../hooks/mapper'
+import { ADAPTERS, C, mapSurface } from '../hooks/mapper'
 import { buildReq, parseDebrief } from '../hooks/model'
 import { BAND_SURFACE, buildBandHead, buildBandRow, buildPage, storySections, type BuiltPage, type CardView, type PageView } from '../hooks/surfaces'
 import { inFlight, parseMarker, stripOf } from '../hooks/vault'
@@ -116,6 +116,9 @@ const settle = async (until: () => boolean | Promise<boolean>) => { for (let i =
 type Mounted = { find: (q: { key?: string }) => Promise<{ props: Record<string, unknown> } | undefined> }
 const has = (ui: Mounted, key: string) => async () => (await ui.find({ key })) !== undefined
 const selected = async (ui: Mounted, key: string) => (await ui.find({ key }))?.props.dimColor === false
+/** What the wide pane shows, read off its navigator's props (REQ-005): the REQ and the tab. */
+const navSel = async (ui: { find: (q: { type?: string }) => Promise<{ props: Record<string, unknown> } | undefined> }) =>
+  ((await ui.find({ type: 'Client' }))?.props.props as { sel?: { req: string | null; tab: number } } | undefined)?.sel
 
 describe('Band adapter: the one row', () => {
   test('band-open opens the cockpit on the gate', async ($, on) => {
@@ -123,8 +126,8 @@ describe('Band adapter: the one row', () => {
     const ui = await $.ui.mount(at(120, 24))
     expect((await ui.find({ key: 'band-open' }))?.text).toBe('✈ REQ-042 · implement · gate: approve? · 3 in flight · 1 at gate')
     await ui.press({ key: 'band-open' })
-    await settle(has(ui, 'tab-3'))
-    expect(await selected(ui, 'tab-3')).toBe(true)
+    await settle(async () => (await navSel(ui))?.tab === 3)
+    expect(await navSel(ui)).toEqual({ req: 'REQ-042', tab: 3 }) // REQ-005: the wide pane's navigator on the gate's phase
     expect(await ui.find({ key: 'band-open' })).toBeUndefined()
     await ui.unmount()
   })
@@ -182,7 +185,7 @@ describe('Band adapter: the one row', () => {
     world(on)
     const ui = await $.ui.mount(at(120, 24))
     await ui.press({ key: 'expand' })
-    await settle(has(ui, 'tab-3'))
+    await settle(has(ui, 'size'))
     expect(await ui.find({ key: 'size' })).toBeDefined()
     await ui.unmount()
   })
@@ -254,40 +257,50 @@ describe('ContextMeter adapter: the ring', () => {
 
 describe('ReqStrip adapter: the chips', () => {
   test('a chip pressed opens that REQ on its live phase', async ($, on) => {
+    // REQ-005: the chips ride only the full-width head of history and settings; both panes list the REQs vertically
+    // (TASK-007). A chip pressed there opens that REQ in the stacked pane (here, below narrowAt): its row marked, its phase.
     world(on, { layout: { height: 'max' } })
-    const ui = await $.ui.mount(at(120))
-    expect(await selected(ui, 'strip-REQ-042')).toBe(true) // the one at a gate, first
-    await ui.press({ key: 'strip-BUG-016' })
-    await settle(async () => selected(ui, 'strip-BUG-016'))
-    expect((await ui.find({ key: 'tab-1' }))?.text).toMatch(/^1 report/)
-    expect(await selected(ui, 'tab-4')).toBe(true)
-    await ui.press({ key: 'strip-REQ-077' })
-    await settle(async () => selected(ui, 'strip-REQ-077'))
-    expect((await ui.find({ key: 'tab-1' }))?.text).toMatch(/^1 spec/)
-    expect(await selected(ui, 'tab-1')).toBe(true)
-    await ui.press({ key: 'strip-REQ-042' })
-    await settle(async () => selected(ui, 'strip-REQ-042'))
-    expect(await selected(ui, 'tab-3')).toBe(true)
+    const ui = await $.ui.mount(at(80))
+    expect(await selected(ui, 'reqs-REQ-042')).toBe(true) // the one at a gate, first
+    const pick = async (id: string) => {
+      await ui.press({ key: 'tab-history' })
+      await settle(has(ui, `strip-${id}`))
+      await ui.press({ key: `strip-${id}` })
+      await settle(async () => selected(ui, `reqs-${id}`))
+    }
+    await pick('BUG-016')
+    expect((await ui.find({ key: 'home-1' }))?.text).toMatch(/^1 report/)
+    expect(await selected(ui, 'home-4')).toBe(true)
+    await pick('REQ-077')
+    expect((await ui.find({ key: 'home-1' }))?.text).toMatch(/^1 spec/)
+    expect(await selected(ui, 'home-1')).toBe(true)
+    await pick('REQ-042')
+    expect(await selected(ui, 'home-3')).toBe(true)
     await ui.unmount()
   })
 })
 
-describe('PhaseStrip adapter: the tabs, and the narrow list home', () => {
-  test('a tab pressed opens its page', async ($, on) => {
-    world(on, { layout: { height: 'max' }, view: undefined })
-    const ui = await $.ui.mount(at(120))
-    await settle(has(ui, 'tab-1'))
-    await ui.press({ key: 'tab-2' })
-    await settle(async () => selected(ui, 'tab-2'))
-    expect(await selected(ui, 'tab-2')).toBe(true)
-    await ui.press({ key: 'tab-4' })
-    await settle(async () => selected(ui, 'tab-4'))
-    expect(await selected(ui, 'tab-4')).toBe(true)
-    await ui.press({ key: 'tab-1' })
-    await settle(async () => selected(ui, 'tab-1'))
-    expect(await selected(ui, 'tab-1')).toBe(true)
-    expect(await selected(ui, 'tab-4')).toBe(false)
-    await ui.unmount()
+describe('PhaseStrip adapter: the tabs, and the stacked pane\'s list', () => {
+  test('the tabs form draws each tab and presses `go` (the cockpit no longer draws it: REQ-005\'s wide pane has the navigator)', () => {
+    const phases = [1, 2, 3, 4, 5].map(n => ({ n, name: `p${n}`, state: n < 3 ? 'done' : n === 3 ? 'gate' : 'todo', status: '' }))
+    const msg = buildBandHead({ ...common, height: 'max', width: 100, narrow: false, strip: [], reqId: 'REQ-042', tab: 3, phaseForm: 'tabs', phases, current: 3, onPage: true, statusLines: false })
+    const gone: number[] = []
+    const m = mapSurface(apply(emptyState(), msg).state.get(BAND_SURFACE), { Box: 'Box', Text: 'Text', Button: 'Button' } as never, { go: n => gone.push(n) })
+    type El = { type?: unknown; key?: unknown; props?: Record<string, unknown>; children?: unknown }
+    const buttons: El[] = []
+    const walk = (n: unknown) => {
+      if (Array.isArray(n)) { n.forEach(walk); return }
+      if (!n || typeof n !== 'object') return
+      const x = n as El
+      if (x.type === 'Button') buttons.push(x)
+      for (const k of [x.children, x.props?.children]) if (k !== undefined) walk(k)
+    }
+    walk(m.nodes)
+    const tabs = buttons.filter(b => /^tab-\d$/.test(String(b.key ?? b.props?.key)))
+    expect(tabs.map(b => String(b.key ?? b.props?.key))).toEqual(['tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
+    for (const b of tabs) (b as { onPress: () => void }).onPress() // a drawn Button keeps its handler beside its props
+    expect(gone).toEqual([1, 2, 3, 4, 5])
+    expect(tabs.map(b => b.props?.dimColor)).toEqual([true, true, false, true, true]) // the tab in view
   })
 
   test('history and settings open their tab; pressed again, back to the phases', async ($, on) => {
@@ -298,37 +311,66 @@ describe('PhaseStrip adapter: the tabs, and the narrow list home', () => {
     expect(await ui.find({ key: 'tab-3' })).toBeUndefined()
     expect(await selected(ui, 'tab-history')).toBe(true)
     await ui.press({ key: 'tab-history' })
-    await settle(has(ui, 'tab-3'))
+    await settle(async () => (await navSel(ui))?.tab === 3) // back to the phases: the wide pane's navigator, on the live one
     expect(await ui.find({ key: 'hist-REQ-042' })).toBeUndefined()
     await ui.press({ key: 'tab-settings' })
     await settle(has(ui, 'set-forget'))
     expect(await selected(ui, 'tab-settings')).toBe(true)
     await ui.press({ key: 'tab-settings' })
-    await settle(has(ui, 'tab-3'))
+    await settle(async () => (await navSel(ui))?.tab === 3)
     expect(await ui.find({ key: 'set-forget' })).toBeUndefined()
     await ui.unmount()
   })
 
-  test('narrow: a list-home row opens that phase, and ‹ back returns to the list', async ($, on) => {
+  test('the stacked list wraps a long result under its name, nothing cut (REQ-005 TASK-004)', () => {
+    const W = 40
+    const long = 'gate: 7/7 tasks landed · 2 findings · 3 rounds · viewed 4/9 · waiting 2h 14m since the last reply'
+    const phases = [{ n: 1, name: 'spec', state: 'done', status: 'cleared' }, { n: 3, name: 'implement', state: 'gate', status: long }, { n: 4, name: 'review', state: 'todo', status: '' }]
+    const msg = buildBandHead({ ...common, height: 'max', width: W, narrow: true, strip: [], reqId: 'REQ-042', tab: 3, phaseForm: 'list', phases, current: 3, onPage: false, statusLines: false })
+    const els = { Box: 'Box', Text: 'Text', Button: 'Button' } as never
+    const m = mapSurface(apply(emptyState(), msg).state.get(BAND_SURFACE), els, {})
+    type El = { type?: unknown; props?: Record<string, unknown>; children?: unknown }
+    const kids = (x: El): unknown[] => [x.children, x.props?.children].flatMap(k => (k === undefined ? [] : Array.isArray(k) ? k.flat(9) : [k]))
+    const texts: { text: string; props: Record<string, unknown> }[] = []
+    const walk = (n: unknown) => {
+      if (Array.isArray(n)) { n.forEach(walk); return }
+      if (!n || typeof n !== 'object') return
+      const x = n as El
+      if (x.type === 'Text') texts.push({ text: kids(x).filter(k => typeof k === 'string' || typeof k === 'number').join(''), props: x.props ?? {} })
+      else kids(x).forEach(walk)
+    }
+    walk(m.nodes)
+    // The faint results only: not the rule, the head's ` · ` separators, or a todo phase's ○.
+    const faint = texts.filter(t => t.props.color === C.faint && !/^[─\s·○]*$/.test(t.text))
+    const rows = faint.filter(t => t.text !== 'cleared')
+    expect(rows.length).toBeGreaterThan(1) // the long result takes several rows
+    expect(rows.map(t => t.text).join(' ')).toBe(long) // every word, in order
+    for (const t of rows) expect(t.text.length).toBeLessThanOrEqual(W - 4)
+    expect(faint.some(t => t.props.wrap === 'truncate' || t.text.includes('…'))).toBe(false)
+    expect(faint.map(t => t.text)).toContain('cleared')
+    expect(faint.length).toBe(rows.length + 1) // an empty result draws no row
+  })
+
+  test('stacked (REQ-005 TASK-007): a phase row opens that phase\'s details below the list, which stays', async ($, on) => {
     world(on, { layout: { height: 'max' } })
     const ui = await $.ui.mount(at(80))
-    const opens = async (n: number, name: string) => {
-      await settle(async () => (await ui.find({ type: 'Text', text: `  ${n} ${name} ` })) !== undefined)
-      expect(await ui.find({ type: 'Text', text: `  ${n} ${name} ` })).toBeDefined()
-      expect(await ui.find({ key: `home-${n}` })).toBeUndefined()
-      await ui.press({ key: 'home' })
-      await settle(has(ui, 'home-1'))
+    const opens = async (n: number, details: RegExp) => {
+      await settle(async () => selected(ui, `home-${n}`))
+      expect(await selected(ui, `home-${n}`)).toBe(true) // the row marked, every row still there
+      for (const k of [1, 2, 3, 4, 5]) expect(await ui.find({ key: `home-${k}` })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: details })).toBeDefined() // that phase's details, below
+      expect(await ui.find({ key: 'home' })).toBeUndefined() // no ‹ back
     }
     await settle(has(ui, 'home-1'))
     expect((await ui.find({ key: 'home-3' }))?.props.autoFocus).toBe(true) // the gate's row takes the focus
     await ui.press({ key: 'home-1' })
-    await opens(1, 'spec')
-    await ui.press({ key: 'home-2' })
-    await opens(2, 'architect')
+    await opens(1, /cleared/)
     await ui.press({ key: 'home-4' })
-    await opens(4, 'review')
+    await opens(4, /fills in when implement clears/)
     await ui.press({ key: 'home-5' })
-    await opens(5, 'ship')
+    await opens(5, /fills in when review clears/)
+    await ui.press({ key: 'home-2' })
+    await opens(2, /cleared/)
     await ui.unmount()
   })
 })
@@ -453,6 +495,15 @@ const evWorld = (on: On, n: number, o: { waiting?: boolean; lanes?: FlightLane[]
   return w
 }
 const evAt = (cols: number, rows = 400, surface: 'terminal' | 'desktop' = 'terminal') => ({ ...at(cols, rows), surface })
+// REQ-005: from narrowAt up the page is the details column of the wide pane, beside the navigator, so its width is the
+// column's (paneWidths), not the band's. From 140 columns the navigator is 28 + 30 wide with its two gaps, so a band
+// 60 wider than a test's old width gives the details exactly the width the page had there: D120 → 118, D100 → 98.
+const D120 = 180
+const D100 = 160
+/** A phase tab opened as the navigator opens it: its post (a `tab-<n>` Button is no longer drawn in the wide pane). */
+const tab = async (ui: { post: (data: { kind: 'tab'; tab: number }, scope: { in: string }) => Promise<void>; find: Mounted['find'] }, n: number) => {
+  await ui.post({ kind: 'tab', tab: n }, { in: 'nav' })
+}
 type EvUi = Mounted & { press: (q: { key: string }) => Promise<unknown> }
 const textOf = async (ui: EvUi, key: string) => ((await ui.find({ key })) as { text?: string } | undefined)?.text ?? ''
 /** A diff view is open: its back control, and git was asked for the diff. */
@@ -568,16 +619,16 @@ describe('FileLink adapter', () => {
 describe('Section, KeyValue and Checklist adapters: the spec page', () => {
   test('BEHAVIOUR as key/value rows, ACCEPTANCE CRITERIA numbered; narrow, each block folds to a row that unfolds', async ($, on) => {
     evWorld(on, 1)
-    const wide = await $.ui.mount(evAt(120))
-    await wide.press({ key: 'tab-1' })
+    const wide = await $.ui.mount(evAt(D120))
+    await tab(wide, 1)
     await settle(async () => (await wide.find({ type: 'Text', text: /^BEHAVIOUR$/ })) !== undefined)
     expect((await wide.findAll({ type: 'Text', text: /^BEHAVIOUR$/ })).some(t => t.props.bold === true && t.props.color === 'subtle')).toBe(true)
     expect((await wide.findAll({ type: 'Text', text: /^today$/ })).map(t => t.props.color)).toEqual(['inactive'])
     expect(await wide.find({ type: 'Text', text: 'a failed call is retried at once' })).toBeDefined()
     expect(await wide.find({ type: 'Text', text: 'retries back off' })).toBeDefined()
     await wide.unmount()
-    const ui = await $.ui.mount(evAt(100))
-    await ui.press({ key: 'tab-1' })
+    const ui = await $.ui.mount(evAt(D100))
+    await tab(ui, 1)
     await settle(has(ui, 'fold-behaviour'))
     expect(await textOf(ui, 'fold-behaviour')).toMatch(/^BEHAVIOUR +today → after ›$/)
     await ui.press({ key: 'fold-behaviour' })
@@ -593,8 +644,8 @@ describe('Section, KeyValue and Checklist adapters: the spec page', () => {
 describe('Section, Markdown and Checklist (tasks): the architect page', () => {
   test('CLAUDE FOUND stands alone; a task pressed opens its file', async ($, on) => {
     evWorld(on, 2)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-2' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 2)
     await settle(has(ui, 'task-TASK-001'))
     expect(await ui.find({ type: 'Text', text: /YOU SAID/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: 'CLAUDE FOUND' })).toBeDefined()
@@ -612,8 +663,8 @@ describe('Section, Markdown and Checklist (tasks): the architect page', () => {
 
   test('below 110 each is its own block, folded until pressed', async ($, on) => {
     evWorld(on, 2)
-    const ui = await $.ui.mount(evAt(100))
-    await ui.press({ key: 'tab-2' })
+    const ui = await $.ui.mount(evAt(D100))
+    await tab(ui, 2)
     await settle(has(ui, 'fold-claude-found'))
     expect(await ui.find({ key: 'fold-you-said' })).toBeUndefined()
     await ui.press({ key: 'fold-claude-found' })
@@ -628,8 +679,8 @@ describe('Section, Markdown and Checklist (tasks): the architect page', () => {
 describe('DiffStat adapter (FILES): viewed marks and diff cells', () => {
   test('a mark pressed marks the file viewed at its blob, pressed again unmarks it; with no blob it reads changed-since', async ($, on) => {
     evWorld(on, 3)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 3)
     await settle(has(ui, 'seen-src/pay/retrypolicy.cs'))
     expect(await textOf(ui, 'seen-src/pay/retrypolicy.cs')).toBe('○')
     await ui.press({ key: 'seen-src/pay/retrypolicy.cs' })
@@ -650,8 +701,8 @@ describe('DiffStat adapter (FILES): viewed marks and diff cells', () => {
 
   test('a diff cell pressed opens that file\'s diff', async ($, on) => {
     const w = evWorld(on, 3)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 3)
     await settle(has(ui, 'diff-src/pay/retrypolicy.cs'))
     expect(await textOf(ui, 'diff-src/pay/retrypolicy.cs')).toBe('+12 −3')
     await ui.press({ key: 'diff-src/pay/retrypolicy.cs' })
@@ -667,8 +718,8 @@ describe('DiffStat adapter (FILES): viewed marks and diff cells', () => {
 
   test('narrow, FILES folds to its row until pressed', async ($, on) => {
     evWorld(on, 3)
-    const ui = await $.ui.mount(evAt(100))
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount(evAt(D100))
+    await tab(ui, 3)
     await settle(has(ui, 'fold-files'))
     await ui.press({ key: 'fold-files' })
     await settle(has(ui, 'seen-src/pay/retrypolicy.cs'))
@@ -680,8 +731,8 @@ describe('DiffStat adapter (FILES): viewed marks and diff cells', () => {
 describe('FindingsGrid, PlanVsActual and Checklist adapters: the review page', () => {
   test('a pick cycles fix → accept → defer; the compose row sends the picks or fills the prompt with them', async ($, on) => {
     const w = evWorld(on, 4)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'pick-C1'))
     expect(await textOf(ui, 'pick-C1')).toBe('[fix ▾]')
     expect(await textOf(ui, 'pick-m1')).toBe('[call ▾]')
@@ -708,8 +759,8 @@ describe('FindingsGrid, PlanVsActual and Checklist adapters: the review page', (
 
   test('plan vs actual: a surprise in warning, its marks and diff cells pressed; the AC check glyphs', async ($, on) => {
     const w = evWorld(on, 4)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'plan-seen-src/pay/startup.cs'))
     expect((await ui.find({ type: 'Text', text: /^surprise$/ }))?.props.color).toBe('warning')
     expect((await ui.find({ type: 'Text', text: /^✗$/ }))?.props.color).toBe('error')
@@ -736,8 +787,8 @@ describe('FindingsGrid, PlanVsActual and Checklist adapters: the review page', (
 
   test('narrow: FINDINGS, ACCEPTANCE CRITERIA and PLAN VS ACTUAL fold to rows that unfold', async ($, on) => {
     evWorld(on, 4)
-    const ui = await $.ui.mount(evAt(100))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D100))
+    await tab(ui, 4)
     await settle(has(ui, 'fold-findings'))
     await ui.press({ key: 'fold-findings' })
     await settle(has(ui, 'pick-C1'))
@@ -748,13 +799,40 @@ describe('FindingsGrid, PlanVsActual and Checklist adapters: the review page', (
     expect(await ui.find({ key: 'fold-plan-vs-actual' })).toBeUndefined()
     await ui.unmount()
   })
+
+  test('REQ-005 at 84: beside the navigator the details are 42 wide — the findings fold, a pick and compose press, ⤢ presses', async ($, on) => {
+    evWorld(on, 4)
+    const ui = await $.ui.mount(evAt(84))
+    await tab(ui, 4)
+    await settle(has(ui, 'fold-findings'))
+    expect(await ui.find({ type: 'Client' })).toBeDefined() // the wide pane, not the stacked one
+    await ui.press({ key: 'fold-findings' })
+    await settle(has(ui, 'pick-C1'))
+    await ui.press({ key: 'pick-C1' })
+    await settle(has(ui, 'compose'))
+    expect(await ui.find({ key: 'compose' })).toBeDefined()
+    expect((await ui.find({ key: 'size' }))?.text).toBe('⤡')
+    await ui.unmount()
+  })
 })
 
 describe('DiffStat (DIFFSTAT), Checklist (consequences), Section (story), Markdown and DiagramBlock: the ship page', () => {
+  for (const cols of [84, 120]) test(`REQ-005 at ${cols}: the story's diagram draws in the wide pane's details column`, async ($, on) => {
+    evWorld(on, 5)
+    const ui = await $.ui.mount(evAt(cols))
+    await tab(ui, 5)
+    await settle(has(ui, 'story-what-changed')) // below 110 the story's sections fold; the fence is in WHAT CHANGED
+    await ui.press({ key: 'story-what-changed' })
+    await settle(async () => (await ui.find({ type: 'Code' })) !== undefined)
+    expect(await ui.find({ type: 'Client' })).toBeDefined()
+    expect((await ui.find({ type: 'Code' }))?.props.language).toBe('mermaid')
+    await ui.unmount()
+  })
+
   test('a bar pressed opens its diff; the story\'s prose, its fence as source, its files', async ($, on) => {
     const w = evWorld(on, 5)
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-5' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 5)
     await settle(has(ui, 'bar-src/pay/retrypolicy.cs'))
     expect(await ui.find({ type: 'Text', text: 'The pane tells the story of a REQ.' })).toBeDefined()
     expect((await ui.find({ type: 'Code' }))?.props.language).toBe('mermaid') // no mermaid-ascii drawing cached: the source
@@ -777,8 +855,8 @@ describe('DiffStat (DIFFSTAT), Checklist (consequences), Section (story), Markdo
 
   test('narrow: each story head unfolds its section (one at a time); the consequences block unfolds', async ($, on) => {
     evWorld(on, 5)
-    const ui = await $.ui.mount(evAt(100))
-    await ui.press({ key: 'tab-5' })
+    const ui = await $.ui.mount(evAt(D100))
+    await tab(ui, 5)
     await settle(has(ui, 'story-why'))
     const unfolded = async (key: string) => { await settle(async () => /×$/.test(await textOf(ui, key))); expect(await textOf(ui, key)).toMatch(/×$/) }
     expect(await textOf(ui, 'story-why')).toMatch(/›$/)
@@ -810,8 +888,9 @@ describe('DiffStat (DIFFSTAT), Checklist (consequences), Section (story), Markdo
 describe('FileLink parity on the desktop: every evidence path is a `code -g` button', () => {
   test('FILES paths (implement)', async ($, on) => {
     const w = evWorld(on, 3)
-    const ui = await $.ui.mount(evAt(120, 400, 'desktop'))
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount(evAt(120, 400, 'desktop')) // the desktop stacks (REQ-005): the phase opens from its row
+    await settle(has(ui, 'home-3'))
+    await ui.press({ key: 'home-3' })
     await settle(has(ui, 'ref-files-src/pay/retrypolicy.cs'))
     await ui.press({ key: 'ref-files-src/pay/retrypolicy.cs' })
     await ui.press({ key: 'ref-files-src/pay/startup.cs' })
@@ -829,7 +908,8 @@ describe('FileLink parity on the desktop: every evidence path is a `code -g` but
   test('DIFFSTAT and the story\'s files (ship), at their line', async ($, on) => {
     const w = evWorld(on, 5)
     const ui = await $.ui.mount(evAt(120, 400, 'desktop'))
-    await ui.press({ key: 'tab-5' })
+    await settle(has(ui, 'home-5'))
+    await ui.press({ key: 'home-5' })
     await settle(has(ui, 'ref-stat-src/pay/retrypolicy.cs'))
     await ui.press({ key: 'ref-stat-src/pay/retrypolicy.cs' })
     await ui.press({ key: 'ref-stat-src/pay/startup.cs' })
@@ -849,8 +929,8 @@ describe('FileLink parity on the desktop: every evidence path is a `code -g` but
 describe('AgentCard adapter (compact): SO FAR', () => {
   test('in progress, each lane flying for the phase: spinner, agent · task, how long, what it is doing', async ($, on) => {
     evWorld(on, 3, { waiting: false, lanes: [EV_LANE], story: false })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 3)
     await settle(async () => (await ui.find({ type: 'Text', text: 'SO FAR' })) !== undefined)
     const card = await ui.find({ type: 'Text', text: /task-implementer · TASK-002 · 0:04 · Edit RetryPolicy\.cs$/ })
     expect(card?.props.wrap).toBe('truncate-end')
@@ -889,8 +969,8 @@ const roundsAt = (w: { sets: { key: string; value: unknown }[] }, phase: string)
 describe('GateCard and GateOption adapters: the card', () => {
   test('the GATE line first, the options last with their letters, the consequence row, the note and compact first', async ($, on) => {
     evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all').replace(/Options:[\s\S]*$/, 'Recommended: fix all') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-fix all'))
     expect(await ui.find({ type: 'Text', text: /^GATE ● awaiting — review · round 1/ })).toBeDefined()
     const opts = (await ui.findAll({ type: 'Button' })).filter(b => /^opt-/.test(b.key ?? ''))
@@ -902,7 +982,8 @@ describe('GateCard and GateOption adapters: the card', () => {
     await ui.unmount()
   })
 
-  test('narrow: the list home draws no option; the gate\'s page, opened from it, letters them', async ($, on) => {
+  // REQ-005 TASK-007: no list home now; the stacked pane opens on phase 1, whose details hold no option.
+  test('stacked: another phase\'s details draw no option; the gate\'s phase, opened from its row, letters them', async ($, on) => {
     evWorld(on, 3, { layout: { height: 'max' } })
     const ui = await $.ui.mount(evAt(80))
     await settle(has(ui, 'home-3'))
@@ -917,8 +998,8 @@ describe('GateCard and GateOption adapters: the card', () => {
 describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
   test('a pressed option: one submit with its address, as the user, the pending stamp, one round', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-abort'))
     await ui.press({ key: 'opt-abort' })
     await settle(() => roundsAt(w, 'review').length > 0)
@@ -931,8 +1012,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
 
   test('fix all at review', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-fix all'))
     await ui.press({ key: 'opt-fix all' })
     await settle(() => w.sent.length > 0)
@@ -942,8 +1023,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
 
   test('merged at ship: an older toolkit\'s marker still offers it, and it is sent', async ($, on) => {
     const w = evWorld(on, 5, { marker: pressMarker(5, ['approve — run the merge checklist', 'merged — finalize state', 'abort — halt'], 'merged') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-5' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 5)
     await settle(has(ui, 'opt-merged'))
     await ui.press({ key: 'opt-merged' })
     await settle(() => roundsAt(w, 'ship').length > 0)
@@ -954,8 +1035,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
 
   test('escalate', async ($, on) => {
     const w = evWorld(on, 1, { marker: pressMarker(1, ['approve — clear the gate', 'escalate — hands this REQ to /proceed at architect', 'abort — discard the REQ']) })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-1' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 1)
     await settle(has(ui, 'opt-escalate'))
     await ui.press({ key: 'opt-escalate' })
     await settle(() => w.sent.length > 0)
@@ -965,8 +1046,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
 
   test('an option that takes an argument fills the prompt with its head, the address under it, and sends nothing', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-fix'))
     await ui.press({ key: 'opt-fix' })
     await settle(() => w.fills.length > 0)
@@ -979,8 +1060,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
 
   test('a press while a reply is pending sends nothing and fills nothing', async ($, on) => {
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all'), pending: { req: 'REQ-077', at: 1 } })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-abort'))
     expect((await ui.find({ key: 'opt-abort' }))?.props.dimColor).toBe(true)
     await ui.press({ key: 'opt-abort' })
@@ -995,8 +1076,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
     const log: string[] = []
     on('session.compact', async () => { log.push('compact'); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
     const off = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all') })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'compact-first'))
     await ui.press({ key: 'compact-first' })
     await settle(() => off.sets.some(x => x.key === 'layout'))
@@ -1009,8 +1090,8 @@ describe('GateOption press parity: ctx.choose is 0.11.0\'s choose', () => {
     const log: string[] = []
     on('session.compact', async () => { log.push('compact'); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
     const w = evWorld(on, 4, { marker: pressMarker(4, REVIEW_OPTS, 'fix all'), layout: { height: 'max', compactFirst: true } })
-    const ui = await $.ui.mount(evAt(120))
-    await ui.press({ key: 'tab-4' })
+    const ui = await $.ui.mount(evAt(D120))
+    await tab(ui, 4)
     await settle(has(ui, 'opt-abort'))
     await ui.press({ key: 'opt-abort' })
     await settle(() => w.sent.length > 0)

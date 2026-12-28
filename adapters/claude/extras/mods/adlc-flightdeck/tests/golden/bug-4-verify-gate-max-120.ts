@@ -37,13 +37,31 @@ export default {
            "children": [
             {
              "type": "Button",
-             "props": {"key":"strip-BUG-016","label":"BUG-016 ● verify","plain":true,"dimColor":false},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"color":"autoAccept","bold":true},"children":["BUG-016"]},
-              {"type":"Text","props":{"color":"warning"},"children":[" ","●"]},
-              {"type":"Text","props":{"color":"autoAccept"},"children":[" ","verify"]}
-             ]
+             "props": {"key":"step-req-prev","label":"‹","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            },
+            {"type":"Text","props":{"color":"subtle"},"children":[" ","REQ"," "]},
+            {
+             "type": "Button",
+             "props": {"key":"step-req-next","label":"›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            }
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row","flexShrink":0,"marginRight":1},
+           "children": [
+            {
+             "type": "Button",
+             "props": {"key":"step-phase-prev","label":"‹","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            },
+            {"type":"Text","props":{"color":"subtle"},"children":[" ","phase"," "]},
+            {
+             "type": "Button",
+             "props": {"key":"step-phase-next","label":"›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
             }
            ]
           }
@@ -74,458 +92,217 @@ export default {
       },
       {
        "type": "Box",
-       "props": {"flexDirection":"column"},
+       "props": {"flexDirection":"row"},
        "children": [
         {
-         "type": "Box",
-         "props": {"flexDirection":"row"},
-         "children": [
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [
-            {
-             "type": "Button",
-             "props": {"key":"tab-1","label":"1 report ✓","plain":true,"dimColor":true},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"underline":false},"children":["1"," ","report"]},
-              {"type":"Text","props":{"color":"success"},"children":[" ","✓"]}
-             ]
-            }
-           ]
+         "type": "Client",
+         "props": {
+          "key": "nav",
+          "module": "hooks/navigator.tsx",
+          "props": {
+           "reqs": [{"id":"BUG-016","glyph":"●","color":"warning","title":"old thing","here":true}],
+           "total": 1,
+           "history": 4,
+           "phases": [
+            {"n":1,"name":"report","glyph":"✓","color":"success","result":"cleared"},
+            {"n":2,"name":"plan","glyph":"✓","color":"success","result":"cleared"},
+            {"n":3,"name":"fix","glyph":"✓","color":"success","result":"cleared"},
+            {"n":4,"name":"verify","glyph":"●","color":"warning","result":"waiting 0:05"},
+            {"n":5,"name":"ship","glyph":"○","color":"inactive","result":"opens after verify"}
+           ],
+           "sel": {"req":"BUG-016","tab":4},
+           "col": "reqs",
+           "widths": {"rw":24,"pw":28},
+           "rows": 398
           },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [
-            {
-             "type": "Button",
-             "props": {"key":"tab-2","label":"2 plan ✓","plain":true,"dimColor":true},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"underline":false},"children":["2"," ","plan"]},
-              {"type":"Text","props":{"color":"success"},"children":[" ","✓"]}
-             ]
-            }
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [
-            {
-             "type": "Button",
-             "props": {"key":"tab-3","label":"3 fix ✓","plain":true,"dimColor":true},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"underline":false},"children":["3"," ","fix"]},
-              {"type":"Text","props":{"color":"success"},"children":[" ","✓"]}
-             ]
-            }
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [
-            {
-             "type": "Button",
-             "props": {"key":"tab-4","label":"4 verify ●","plain":true,"dimColor":false},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"color":"autoAccept","underline":true},"children":["4"," ","verify"]},
-              {"type":"Text","props":{"color":"warning"},"children":[" ","●"]}
-             ]
-            }
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [
-            {
-             "type": "Button",
-             "props": {"key":"tab-5","label":"5 ship ○","plain":true,"dimColor":true},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"underline":false},"children":["5"," ","ship"]},
-              {"type":"Text","props":{"color":"inactive"},"children":[" ","○"]}
-             ]
-            }
-           ]
-          }
-         ]
+          "width": 53
+         },
+         "client": {"plugin":"adlc-flightdeck"}
         },
+        {"type":"Box","props":{"width":1,"flexShrink":0}},
         {
          "type": "Box",
-         "props": {"flexDirection":"row"},
+         "props": {"flexDirection":"column","width":64,"flexShrink":0},
          "children": [
           {
            "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate"},"children":["cleared"]}]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate"},"children":["cleared"]}]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate"},"children":["cleared"]}]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [{"type":"Text","props":{"color":"subtle","wrap":"truncate"},"children":["waiting 0:05"]}]
-          },
-          {
-           "type": "Box",
-           "props": {"width":23,"flexShrink":0,"paddingRight":2},
-           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate"},"children":["opens after verify"]}]
-          }
-         ]
-        },
-        {
-         "type": "Text",
-         "props": {"color":"inactive"},
-         "children": [
-          "──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-         ]
-        }
-       ]
-      },
-      {
-       "type": "Box",
-       "props": {"flexDirection":"column"},
-       "children": [
-        {
-         "type": "Text",
-         "props": {"wrap":"truncate-end"},
-         "children": [
-          {"type":"Text","props":{"bold":true},"children":["GATE"]},
-          " ",
-          {"type":"Text","props":{"color":"warning"},"children":["●"]},
-          " ",
-          {"type":"Text","children":["awaiting — verify · round 1 · 0:05"]}
-         ]
-        },
-        {
-         "type": "Box",
-         "props": {"flexDirection":"column","marginTop":1},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["FINDINGS"]},
-            {"type":"Text","props":{"color":"inactive"},"children":[" · ","0"]}
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"flexDirection":"column","paddingLeft":2},
-           "children": [{"type":"Text","props":{"color":"subtle","wrap":"truncate-end"},"children":["no verification.md yet"]}]
-          }
-         ]
-        },
-        {
-         "type": "Box",
-         "props": {"flexDirection":"column","marginTop":1},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["ACCEPTANCE CRITERIA"]},
-            {"type":"Text","props":{"color":"inactive"},"children":[" · ","0"]}
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"flexDirection":"column","paddingLeft":2},
+           "props": {"flexDirection":"column"},
            "children": [
             {
              "type": "Text",
-             "props": {"color":"subtle","wrap":"truncate-end"},
-             "children": ["no acceptance check in verification.md yet"]
-            }
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Box",
-         "props": {"flexDirection":"column","marginTop":1},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["PLAN VS ACTUAL"]},
-            {"type":"Text","props":{"color":"inactive"},"children":[" · ","4 planned · 0 touched · 4 surprises"]}
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"flexDirection":"column","paddingLeft":2},
-           "children": [
-            {"type":"Text","props":{"color":"subtle","wrap":"truncate-end"},"children":["asking git…"]},
-            {
-             "type": "Box",
-             "props": {"flexDirection":"row"},
+             "props": {"wrap":"truncate-end"},
              "children": [
-              {
-               "type": "Box",
-               "props": {"width":3,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":[" "]}]
-              },
-              {
-               "type": "Box",
-               "props": {"key":"plan-path-docs/retries.md","flexGrow":1},
-               "children": [
-                {
-                 "type": "Box",
-                 "props": {"flexGrow":1,"overflow":"hidden"},
-                 "children": [
-                  {
-                   "type": "Link",
-                   "props": {"href":"vscode://file/D:/repo/docs/retries.md:1:1"},
-                   "children": ["docs/retries.md"]
-                  }
-                 ]
-                }
-               ]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"warning"},"children":["not touched"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":["—"]}]
-              }
+              {"type":"Text","props":{"bold":true},"children":["GATE"]},
+              " ",
+              {"type":"Text","props":{"color":"warning"},"children":["●"]},
+              " ",
+              {"type":"Text","children":["awaiting — verify · round 1 · 0:05"]}
              ]
             },
             {
-             "type": "Box",
-             "props": {"flexDirection":"row"},
-             "children": [
-              {
-               "type": "Box",
-               "props": {"width":3,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":[" "]}]
-              },
-              {
-               "type": "Box",
-               "props": {"key":"plan-path-src/pay/gateway.cs","flexGrow":1},
-               "children": [
-                {
-                 "type": "Box",
-                 "props": {"flexGrow":1,"overflow":"hidden"},
-                 "children": [
-                  {
-                   "type": "Link",
-                   "props": {"href":"vscode://file/D:/repo/src/pay/Gateway.cs:1:1"},
-                   "children": ["src/pay/Gateway.cs"]
-                  }
-                 ]
-                }
-               ]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"warning"},"children":["not touched"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":["—"]}]
-              }
-             ]
-            },
-            {
-             "type": "Box",
-             "props": {"flexDirection":"row"},
-             "children": [
-              {
-               "type": "Box",
-               "props": {"width":3,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":[" "]}]
-              },
-              {
-               "type": "Box",
-               "props": {"key":"plan-path-src/pay/retrypolicy.cs","flexGrow":1},
-               "children": [
-                {
-                 "type": "Box",
-                 "props": {"flexGrow":1,"overflow":"hidden"},
-                 "children": [
-                  {
-                   "type": "Link",
-                   "props": {"href":"vscode://file/D:/repo/src/pay/RetryPolicy.cs:1:1"},
-                   "children": ["src/pay/RetryPolicy.cs"]
-                  }
-                 ]
-                }
-               ]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"warning"},"children":["not touched"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":["—"]}]
-              }
-             ]
-            },
-            {
-             "type": "Box",
-             "props": {"flexDirection":"row"},
-             "children": [
-              {
-               "type": "Box",
-               "props": {"width":3,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":[" "]}]
-              },
-              {
-               "type": "Box",
-               "props": {"key":"plan-path-tests/pay/retrypolicytests.cs","flexGrow":1},
-               "children": [
-                {
-                 "type": "Box",
-                 "props": {"flexGrow":1,"overflow":"hidden"},
-                 "children": [
-                  {
-                   "type": "Link",
-                   "props": {"href":"vscode://file/D:/repo/tests/pay/RetryPolicyTests.cs:1:1"},
-                   "children": ["tests/pay/RetryPolicyTests.cs"]
-                  }
-                 ]
-                }
-               ]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"warning"},"children":["not touched"]}]
-              },
-              {
-               "type": "Box",
-               "props": {"width":12,"flexShrink":0},
-               "children": [{"type":"Text","props":{"color":"inactive"},"children":["—"]}]
-              }
-             ]
-            }
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Text",
-         "props": {"color":"inactive"},
-         "children": [
-          "──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-         ]
-        },
-        {
-         "type": "Box",
-         "props": {"flexDirection":"column","paddingLeft":2},
-         "children": [
-          {"type":"Text","props":{"wrap":"truncate-end"},"children":["BUG-016 verify: go on?"]},
-          {
-           "type": "Box",
-           "props": {"flexDirection":"row","flexWrap":"wrap"},
-           "children": [
-            {
-             "type": "Box",
-             "props": {"marginRight":2,"flexShrink":0},
-             "children": [
-              {
-               "type": "Button",
-               "props": {"key":"opt-approve","label":"approve (recommended)","hotkey":"a","plain":true,"dimColor":false},
-               "press": {"plugin":"adlc-flightdeck"},
-               "children": [
-                {
-                 "type": "Text",
-                 "props": {"color":"autoAccept","wrap":"truncate-end"},
-                 "children": ["approve (recommended)"]
-                }
-               ]
-              }
-             ]
-            },
-            {
-             "type": "Box",
-             "props": {"marginRight":2,"flexShrink":0},
-             "children": [
-              {
-               "type": "Button",
-               "props": {"key":"opt-revise","label":"revise <what>","hotkey":"b","plain":true,"dimColor":false},
-               "press": {"plugin":"adlc-flightdeck"},
-               "children": [{"type":"Text","props":{"wrap":"truncate-end"},"children":["revise <what>"]}]
-              }
-             ]
-            },
-            {
-             "type": "Box",
-             "props": {"marginRight":2,"flexShrink":0},
-             "children": [
-              {
-               "type": "Button",
-               "props": {"key":"opt-abort","label":"abort","hotkey":"d","plain":true,"dimColor":false},
-               "press": {"plugin":"adlc-flightdeck"},
-               "children": [{"type":"Text","props":{"wrap":"truncate-end"},"children":["abort"]}]
-              }
-             ]
-            }
-           ]
-          },
-          {
-           "type": "Text",
-           "props": {"color":"subtle","wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"color":"inactive"},"children":["a ","→"]},
-            " ",
-            "clears the gate; the next phase starts"
-           ]
-          },
-          {
-           "type": "Box",
-           "props": {"flexDirection":"row"},
-           "children": [
-            {
-             "type": "Box",
-             "props": {"flexShrink":0},
-             "children": [
-              {
-               "type": "Button",
-               "props": {"key":"compact-first","label":"[⟳ compact first]","plain":true,"dimColor":false},
-               "press": {"plugin":"adlc-flightdeck"},
-               "children": [
-                {"type":"Text","props":{"color":"inactive"},"children":["["]},
-                {"type":"Text","children":["⟳ compact first"]},
-                {"type":"Text","props":{"color":"inactive"},"children":["]"]}
-               ]
-              }
-             ]
-            },
-            {
-             "type": "Box",
-             "props": {"flexShrink":1,"overflow":"hidden"},
+             "type": "Button",
+             "props": {"key":"fold-findings","label":"FINDINGS  0 ›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"},
              "children": [
               {
                "type": "Text",
-               "props": {"color":"subtle","wrap":"truncate-end"},
-               "children": ["  ","","compacting keeps the gate decision and open finding IDs",""]
+               "props": {"wrap":"truncate-end"},
+               "children": [
+                {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["FINDINGS"]},
+                {"type":"Text","props":{"color":"subtle"},"children":["  ","0"," ›"]}
+               ]
+              }
+             ]
+            },
+            {
+             "type": "Button",
+             "props": {"key":"fold-acceptance-criteria","label":"ACCEPTANCE CRITERIA  none ›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"},
+             "children": [
+              {
+               "type": "Text",
+               "props": {"wrap":"truncate-end"},
+               "children": [
+                {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["ACCEPTANCE CRITERIA"]},
+                {"type":"Text","props":{"color":"subtle"},"children":["  ","none"," ›"]}
+               ]
+              }
+             ]
+            },
+            {
+             "type": "Button",
+             "props": {"key":"fold-plan-vs-actual","label":"PLAN VS ACTUAL  4 planned · 0 touched · 4 surprises ›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"},
+             "children": [
+              {
+               "type": "Text",
+               "props": {"wrap":"truncate-end"},
+               "children": [
+                {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["PLAN VS ACTUAL"]},
+                {"type":"Text","props":{"color":"subtle"},"children":["  ","4 planned · 0 touched · 4 surprises"," ›"]}
+               ]
+              }
+             ]
+            },
+            {
+             "type": "Text",
+             "props": {"color":"inactive"},
+             "children": ["────────────────────────────────────────────────────────────────"]
+            },
+            {
+             "type": "Box",
+             "props": {"flexDirection":"column","paddingLeft":2},
+             "children": [
+              {"type":"Text","props":{"wrap":"truncate-end"},"children":["BUG-016 verify: go on?"]},
+              {
+               "type": "Box",
+               "props": {"flexDirection":"column"},
+               "children": [
+                {
+                 "type": "Button",
+                 "props": {
+                  "key": "opt-approve",
+                  "label": "approve (recommended)  → clears the gate; the next phase starts",
+                  "hotkey": "a",
+                  "plain": true,
+                  "dimColor": false
+                 },
+                 "press": {"plugin":"adlc-flightdeck"},
+                 "children": [
+                  {
+                   "type": "Text",
+                   "props": {"color":"autoAccept","wrap":"truncate-end"},
+                   "children": [
+                    "approve (recommended)",
+                    {
+                     "type": "Text",
+                     "props": {"color":"subtle"},
+                     "children": ["  → ","clears the gate; the next phase starts"]
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "type": "Button",
+                 "props": {
+                  "key": "opt-revise",
+                  "label": "revise <what>  → I change it and ask again",
+                  "hotkey": "b",
+                  "plain": true,
+                  "dimColor": false
+                 },
+                 "press": {"plugin":"adlc-flightdeck"},
+                 "children": [
+                  {
+                   "type": "Text",
+                   "props": {"wrap":"truncate-end"},
+                   "children": [
+                    "revise <what>",
+                    {"type":"Text","props":{"color":"subtle"},"children":["  → ","I change it and ask again"]}
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "type": "Button",
+                 "props": {
+                  "key": "opt-abort",
+                  "label": "abort  → stops this REQ; nothing is committed",
+                  "hotkey": "d",
+                  "plain": true,
+                  "dimColor": false
+                 },
+                 "press": {"plugin":"adlc-flightdeck"},
+                 "children": [
+                  {
+                   "type": "Text",
+                   "props": {"wrap":"truncate-end"},
+                   "children": [
+                    "abort",
+                    {
+                     "type": "Text",
+                     "props": {"color":"subtle"},
+                     "children": ["  → ","stops this REQ; nothing is committed"]
+                    }
+                   ]
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "type": "Box",
+               "props": {"flexDirection":"row"},
+               "children": [
+                {
+                 "type": "Box",
+                 "props": {"flexShrink":0},
+                 "children": [
+                  {
+                   "type": "Button",
+                   "props": {"key":"compact-first","label":"[⟳ compact first]","plain":true,"dimColor":false},
+                   "press": {"plugin":"adlc-flightdeck"},
+                   "children": [
+                    {"type":"Text","props":{"color":"inactive"},"children":["["]},
+                    {"type":"Text","children":["⟳ compact first"]},
+                    {"type":"Text","props":{"color":"inactive"},"children":["]"]}
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "type": "Box",
+                 "props": {"flexShrink":1,"overflow":"hidden"},
+                 "children": [
+                  {
+                   "type": "Text",
+                   "props": {"color":"subtle","wrap":"truncate-end"},
+                   "children": ["  ","","compacting keeps the gate decision and open finding IDs",""]
+                  }
+                 ]
+                }
+               ]
               }
              ]
             }

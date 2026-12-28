@@ -5,6 +5,7 @@ import type { FlightDeck, FlightGateAsk, FlightGit, FlightItem, FlightLane, Flig
 import {
   COMPACT_TIMEOUT_MS, autoCompactApplies, buildReq, describeTool, displayLabel, eta, fitCell, fitStory, gateNumber, idOf, isApproveLike, markSpans, nodeCount, optionRows, parseDebrief, parseQa,
   parseDispatch, parseGateCard, parseTable, ringGlyph, rowCount, runs, scanQueue, shortLabel, splitFolder, storyGist, storyLines, tablePlan, taskGlyphs, timeline,
+  type FlightNav,
 } from '../hooks/model'
 import {
   filterItems, firstLine, hotFor, hotTail, notesFor, optionsFromDecision, parseHot, parseMarker, parseRecord, partsOf, phaseLine, phaseOf,
@@ -451,11 +452,16 @@ describe('cockpit pane', () => {
     state(on, 'trail', trail)
     state(on, 'settings', settings)
     state(on, 'layout', { height: 'max', narrow: false })
-    state(on, 'view', { req: 'REQ-042', tab: 3, sub: { kind: 'page' } })
+    state(on, 'view', { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: false }) // home: false — the stacked desktop shows the page
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await mountPane($, surface)
       expect(await ui.find({ type: 'Text', text: /in progress — implement/ })).toBeDefined()
-      expect(await ui.find({ key: 'tab-3' })).toBeDefined()
+      if (surface === 'terminal') expect((await navOf(ui))?.sel).toEqual({ req: 'REQ-042', tab: 3 }) // REQ-005: the navigator, not tabs
+      else { // the desktop stacks (TASK-007): the REQ row and the phase rows above the page, no ‹ back
+        expect(await ui.find({ key: 'reqs-REQ-042' })).toBeDefined()
+        expect(await ui.find({ key: 'home-3' })).toBeDefined()
+        expect(await ui.find({ key: 'home' })).toBeUndefined()
+      }
       expect(await ui.find({ key: 'tab-history' })).toBeDefined()
       expect(await ui.find({ key: 'tab-settings' })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /^SO FAR$/ })).toBeDefined()
@@ -542,11 +548,11 @@ describe('cockpit pane', () => {
     state(on, 'view', { req: 'REQ-042', tab: 3, sub: { kind: 'page' } })
     const ui = await mountPane($, 'terminal')
     expect(await ui.find({ type: 'Text', text: /cleared · approve · round 2/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /approve · 2 rounds/ })).toBeDefined() // the tab's status line
+    expect(await ui.find({ type: 'Text', text: /approve · 2 rounds/, in: 'nav' })).toBeDefined() // the phase's result, in the navigator
     await ui.unmount()
   })
 
-  test('a REQ opened from history rides level 1 as the selected chip when nothing else is in flight', async ($, on) => {
+  test('a REQ opened from history rides the navigator as the one shown when nothing else is in flight', async ($, on) => {
     on('clock.now', async () => ({ value: 5000 }))
     state(on, 'deck', vaultDeck)
     state(on, 'focus', 'REQ-042')
@@ -556,8 +562,11 @@ describe('cockpit pane', () => {
     state(on, 'layout', { height: 'max', narrow: false })
     state(on, 'view', { req: 'BUG-016', tab: 4, sub: { kind: 'page' } })
     const ui = await mountPane($, 'terminal')
-    expect((await ui.find({ key: 'strip-BUG-016' }))?.props.dimColor).toBe(false)
-    expect(await ui.find({ key: 'tab-4' })).toBeDefined()
+    const nav = await navOf(ui)
+    expect(nav?.sel).toEqual({ req: 'BUG-016', tab: 4 })
+    expect(nav?.reqs.map(r => r.id)).toContain('BUG-016')
+    expect((await ui.find({ type: 'Text', text: /^BUG-016$/, in: 'nav' }))?.props.bold).toBe(true) // ▸ the one shown
+    expect(nav?.phases.map(p => p.name)).toEqual(['report', 'plan', 'fix', 'verify', 'ship']) // its phases
     await ui.unmount()
   })
 
@@ -705,6 +714,15 @@ const atGate = (on: On, extra: Partial<Record<Key, unknown>> = {}) => {
 // The test host runs hooks off the press; give them a few ticks (setTimeout is there at run time, not in the hooks' lib types).
 const tick = (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => unknown }).setTimeout
 const settle = async (until: () => boolean) => { for (let i = 0; i < 40 && !until(); i++) await new Promise<void>(r => { tick(() => r(), 5) }) }
+// REQ-005: from narrowAt up the page is the wide pane's details column. From 140 columns the navigator is 28 + 30 wide
+// with two gaps, so a band 60 wider than a test's old width gives the page exactly the width it had there; below
+// narrowAt the pane stacks, as before.
+const detailsAt = (cols: number) => (cols >= 84 ? cols + 60 : cols)
+/** What the wide pane shows, read off its navigator's props (the REQs, the phases, the selection). */
+const navOf = async (ui: { find: (q: { type: string }) => Promise<{ props: Record<string, unknown> } | undefined> }) =>
+  (await ui.find({ type: 'Client' }))?.props.props as FlightNav | undefined
+/** A phase opened as the navigator opens it: its post. */
+const tabPost = (ui: { post: (data: { kind: 'tab'; tab: number }, scope: { in: string }) => Promise<void> }, n: number) => ui.post({ kind: 'tab', tab: n }, { in: 'nav' })
 
 describe('0.6.0', () => {
   test('ids: REQ-sf-033 resolves whole — never REQ-033, and L-REQ-035-1 is not REQ-035', () => {
@@ -1266,7 +1284,8 @@ describe('0.7.0', () => {
 
   test('chips never shrink: thirty REQs in 120 columns show the ones that fit, the selected one among them, then +n', async ($, on) => {
     const many = Array.from({ length: 30 }, (_, i) => buildReq(`REQ-sf-0${10 + i}-x`, { currentPhase: 2 + (i % 3) }, i % 4 === 0, i % 4 === 0 ? 1 : null, i))
-    atGate(on, { deck: { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: many }, strip: stripOf(many, [], () => null), view: { req: 'REQ-sf-034', tab: 3, sub: { kind: 'page' }, home: false }, gate: {} })
+    // REQ-005: the chips ride only the full-width head of history and settings (both panes list the REQs vertically).
+    atGate(on, { deck: { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: many }, strip: stripOf(many, [], () => null), view: { req: 'REQ-sf-034', tab: 'history', sub: { kind: 'page' } }, gate: {} })
     for (const cols of [120, 80]) {
       const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(cols, 400) })
       const chips = (await ui.findAll({ type: 'Button' })).filter(b => /^strip-REQ/.test(b.key ?? ''))
@@ -1329,14 +1348,13 @@ describe('0.7.0', () => {
     state(on, 'strip', stripOf(deck2.reqs, [], () => null))
     let opened = 0
     on('ui.open', async () => { opened += 1; return { value: { isPlaced: true } } })
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 30) })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 30) }) // the details 118 wide: FILES fits unfolded in 30 rows
     await ui.press({ key: 'expand' })
     await settle(() => false)
     const props = ((await ui.drawn()) as unknown as { props: Record<string, unknown> }).props
     expect(props.height).toBeUndefined() // a tree taller than the band scrolls in the engine's window
     expect(props.overflow).toBeUndefined()
-    expect(await ui.find({ key: 'strip-REQ-042' })).toBeDefined()
-    expect(await ui.find({ key: 'tab-3' })).toBeDefined()
+    expect((await navOf(ui))?.sel).toEqual({ req: 'REQ-042', tab: 3 }) // REQ-005: the navigator beside the page
     expect(await ui.find({ type: 'Text', text: /in progress — implement/ })).toBeDefined()
     expect((await ui.find({ key: 'evidence' }))?.text).toMatch(/⤢ FILES/) // the summary says what ⤢ adds
     expect(await ui.find({ type: 'Text', text: /asking git/ })).toBeUndefined() // …and draws none of it
@@ -1349,7 +1367,7 @@ describe('0.7.0', () => {
     await ui.press({ key: 'collapse' })
     await settle(() => false)
     expect(await ui.find({ key: 'band-open' })).toBeDefined()
-    expect(await ui.find({ key: 'tab-3' })).toBeUndefined()
+    expect(await ui.find({ type: 'Client' })).toBeUndefined()
     expect(opened).toBe(0)
     await ui.unmount()
   })
@@ -1368,7 +1386,7 @@ describe('0.7.0', () => {
     const run = async (args = '') => ((await $.command.run({ command: 'flight', args } as never)) as { text?: string }).text ?? ''
     expect(await run()).toMatch(/open above the prompt/)
     const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 30) })
-    expect(await ui.find({ key: 'tab-3' })).toBeDefined() // the band is open: the REQ's live phase
+    expect((await navOf(ui))?.sel.tab).toBe(3) // the band is open: the REQ's live phase
     expect(await run('close')).toMatch(/collapsed to its one row/)
     await settle(() => false)
     expect(await ui.find({ key: 'band-open' })).toBeDefined()
@@ -1380,54 +1398,102 @@ describe('0.7.0', () => {
     await ui.unmount()
   })
 
-  test('wide: level 1 chips with history · settings · ⤢ · ×; level 2 tabs with a status line from 110 columns', async ($, on) => {
+  test('wide (REQ-005): the controls row — ✈ ‹ REQ › ‹ phase ›, history · settings · ⤢ · × — then the navigator and the page; results at every width', async ($, on) => {
     atGate(on)
     const wide = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
-    expect((await wide.find({ key: 'strip-REQ-042' }))?.text).toMatch(/REQ-042 ● implement/)
+    expect(await wide.find({ key: 'strip-REQ-042' })).toBeUndefined() // no chips, no tabs: the navigator lists both
+    expect(await wide.find({ key: 'tab-3' })).toBeUndefined()
     expect((await wide.find({ key: 'tab-history' }))?.text).toBe('history')
-    expect((await wide.find({ key: 'tab-3' }))?.text).toMatch(/3 implement ●/)
-    expect(await wide.find({ type: 'Text', text: /waiting 0:05/ })).toBeDefined() // implement's status line
-    expect(await wide.find({ key: 'home' })).toBeUndefined() // ‹ back exists only in narrow
-    expect((await wide.findAll({ type: 'Text', text: /‹|›/ })).map(t => t.text)).toEqual([]) // 0.11.0: no `debrief ›` link on the GATE line; no ‹ back
+    expect((await wide.find({ key: 'step-req-prev' }))?.text).toBe('‹')
+    expect((await wide.find({ key: 'step-phase-next' }))?.text).toBe('›')
+    expect(await wide.find({ type: 'Text', text: /^3 implement$/, in: 'nav' })).toBeDefined()
+    expect(await wide.find({ type: 'Text', text: /^ +viewed 1\/2 · waiting$/, in: 'nav' })).toBeDefined() // implement's result, under it, wrapped —
+    expect(await wide.find({ type: 'Text', text: /^ +0:05$/, in: 'nav' })).toBeDefined() // never cut with `…`
+    expect(await wide.find({ key: 'home' })).toBeUndefined() // no ‹ back (TASK-007: in neither pane)
+    // 0.11.0: no `debrief ›` link on the GATE line; no ‹ back. (At 64 columns FILES draws folded, its head ending ›.)
+    expect((await wide.findAll({ type: 'Text', text: /debrief ›|‹ back/ })).map(t => t.text)).toEqual([])
     await wide.unmount()
     const mid = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(100, 400) })
-    expect(await mid.find({ key: 'tab-3' })).toBeDefined()
-    expect(await mid.find({ type: 'Text', text: /waiting 0:05/ })).toBeUndefined() // no status lines under 110
+    expect(await mid.find({ type: 'Text', text: /waiting/, in: 'nav' })).toBeDefined() // the result at every width, not only from 110
+    expect(await mid.find({ type: 'Text', text: /…/, in: 'nav' })).toBeUndefined()
     await mid.unmount()
   })
 
-  test('narrow: chips shrink to the number, h / s; the list home replaces the tabs; a row opens its page with ‹ back', async ($, on) => {
-    atGate(on, { view: undefined })
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(80, 400) })
-    expect((await ui.find({ key: 'strip-REQ-042' }))?.text).toMatch(/^042 ●$/)
-    expect((await ui.find({ key: 'tab-history' }))?.text).toBe('h')
-    expect((await ui.find({ key: 'tab-settings' }))?.text).toBe('s')
-    expect(await ui.find({ key: 'home-3' })).toBeDefined()
-    expect(await ui.find({ key: 'tab-3' })).toBeUndefined()
-    expect(await ui.find({ key: 'home' })).toBeUndefined() // no back on the list
+  // REQ-005 TASK-007: one stacked layout wherever the columns don't fit — below narrowAt, with the details under 36
+  // wide (narrowAt 72 at 77 columns), and off the terminal. (After a navigator fault too: the kit has no ui.fault, G16;
+  // the fault only clears the same `wide` flag these three cases clear.)
+  const stackedCases = [
+    { name: 'below narrowAt (80)', cols: 80, surface: 'terminal' as const, narrowAt: 84 },
+    { name: 'details under 36 wide (narrowAt 72 at 77)', cols: 77, surface: 'terminal' as const, narrowAt: 72 },
+    { name: 'the desktop at 120', cols: 120, surface: 'desktop' as const, narrowAt: 84 },
+  ]
+  for (const s of stackedCases) test(`stacked, ${s.name}: the REQ list, the phases, then the details, top to bottom; no chips, no ‹ back; each part presses`, async ($, on) => {
+    atGate(on, { view: undefined, settings: { ...settings, narrowAt: s.narrowAt } })
+    const submits: string[] = []
+    on('prompt.submit', async ($$, e) => { submits.push((e as { text: string }).text); return { text: (e as { text: string }).text } as never })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: s.surface, ...bandAt(s.cols, 400) })
+    expect(await ui.find({ type: 'Client' })).toBeUndefined()
+    // The controls row and no horizontal chip row, no tabs, no list home and no back.
+    expect((await ui.find({ key: 'step-req-prev' }))?.text).toBe('‹')
+    expect((await ui.findAll({ type: 'Button' })).filter(b => /^(strip-|tab-\d)/.test(b.key ?? '')).map(b => b.key)).toEqual([])
+    expect(await ui.find({ key: 'home' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /‹ back/ })).toBeUndefined()
+    expect((await ui.find({ key: 'reqs-REQ-042' }))?.text).toMatch(/^▸ /) // the one shown, marked
+    // The REQ list presses: its row opens that REQ on its live phase, the gate, whose details show below.
+    await ui.press({ key: 'reqs-REQ-042' })
+    await settle(() => false)
+    expect(await ui.find({ key: 'opt-approve' })).toBeDefined()
+    // Top to bottom: the controls, the REQ list, the phases, the details (the GATE line, then the options).
+    const seq = order(await ui.drawn())
+    const rank = [/^#step-req-prev$/, /^#reqs-REQ-042$/, /^#home-1$/, /^#home-5$/, /^#details$/, /^GATE /, /^#opt-approve$/].map(re => at(seq, re))
+    expect(rank.filter(i => i < 0)).toEqual([])
+    expect(rank).toEqual(rank.slice().sort((a, b) => a - b))
+    // The phases press: a row opens that phase's details below; the gate's options live on the gate's own phase.
+    await ui.press({ key: 'home-2' })
+    await settle(() => false)
+    expect((await ui.find({ key: 'home-2' }))?.props.dimColor).toBe(false)
+    expect(await ui.find({ key: 'opt-approve' })).toBeUndefined()
     await ui.press({ key: 'home-3' })
-    expect((await ui.find({ key: 'home' }))?.text).toBe('‹ back')
-    expect(await ui.find({ key: 'home-3' })).toBeUndefined()
-    expect(await ui.find({ key: 'opt-approve' })).toBeDefined() // the action bar works in narrow mode too
-    await ui.press({ key: 'home' })
-    expect(await ui.find({ key: 'home-3' })).toBeDefined()
+    await settle(() => false)
+    // The details press: a gate option answers.
+    await ui.press({ key: 'opt-approve' })
+    await settle(() => submits.length > 0)
+    expect(submits[0]).toMatch(/^approve/)
     await ui.unmount()
   })
 
-  test('strip: the one at a gate is selected; a member with nothing here is dim; a chip switches the tabs', async ($, on) => {
+  test('stacked: the REQ list is capped round the one shown, `+n more` opens the whole list', async ($, on) => {
+    const many = Array.from({ length: 12 }, (_, i) => buildReq(`REQ-sf-0${40 - i}-x`, { currentPhase: 2 + (i % 3) }, false, null, i))
+    atGate(on, { deck: { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: many }, strip: stripOf(many, [], () => null), focus: 'REQ-sf-035', view: undefined, gate: {} })
+    on('ui.scroll', async () => ({ value: {} }) as never)
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(80, 400) })
+    await ui.press({ key: 'fly' }) // the REQ this session flies
+    const rows = async () => (await ui.findAll({ type: 'Button' })).filter(b => /^reqs-REQ/.test(b.key ?? '')).map(b => (b.key ?? '').slice(5))
+    expect(await rows()).toEqual(['REQ-sf-033', 'REQ-sf-034', 'REQ-sf-035', 'REQ-sf-036', 'REQ-sf-037']) // five, the one shown in the middle
+    expect((await ui.find({ key: 'reqs-more' }))?.text).toBe('+7 more')
+    await ui.press({ key: 'reqs-more' })
+    await settle(() => false)
+    expect((await rows()).length).toBe(12) // the `reqs` tab: every REQ in flight
+    expect(await ui.find({ key: 'reqs-more' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('strip: the one at a gate is selected; a member with nothing here opens nothing; a pick opens its live phase', async ($, on) => {
     const reqs = twoReqs().reqs
     const members = sprintMembers(JSON.stringify({ sprint: 'SPRINT-2026-10-24-0900', status: 'running', reqs: [{ id: 'REQ-sf-033-gate-turn', status: 'running' }, { id: 'REQ-sf-040-elsewhere', status: 'running' }] }))
     expect(sprintMembers(JSON.stringify({ status: 'complete', reqs: [{ id: 'REQ-1-x' }] }))).toEqual([])
     const strip = stripOf(reqs, members, () => false)
     expect(strip.map(s => s.id)).toEqual(['REQ-sf-033', 'REQ-042', 'REQ-sf-040'])
     atGate(on, { deck: { vault: 'D:/repo/.adlc', scannedAt: 0, reqs }, strip, view: undefined, gate: {} })
-    const ui = await mountPane($, 'terminal')
-    expect((await ui.find({ key: 'strip-REQ-sf-033' }))?.props.dimColor).toBe(false) // the one at a gate is selected
-    await ui.press({ key: 'strip-more' }) // by ID, REQ-042 is past the width: the list has it, and the member with nothing here
-    expect((await ui.find({ key: 'reqs-REQ-042' }))?.props.dimColor).toBe(true)
-    expect((await ui.find({ key: 'reqs-REQ-sf-040' }))?.text).toMatch(/not on this machine/)
-    await ui.press({ key: 'reqs-REQ-042' })
-    expect((await ui.find({ key: 'strip-REQ-042' }))?.props.dimColor).toBe(false)
+    const ui = await mountPane($, 'terminal') // REQ-005: the wide pane's navigator holds the strip
+    expect((await navOf(ui))?.sel.req).toBe('REQ-sf-033') // the one at a gate is selected
+    expect((await navOf(ui))?.reqs.map(r => [r.id, r.here])).toEqual([['REQ-sf-033', true], ['REQ-sf-040', false], ['REQ-042', true]]) // by ID number: 33, 40, 42
+    expect(await ui.find({ type: 'Text', text: /not on this machine/, in: 'nav' })).toBeDefined()
+    await ui.post({ kind: 'pick', req: 'REQ-sf-040' }, { in: 'nav' }) // nothing here to open: refused
+    expect((await navOf(ui))?.sel.req).toBe('REQ-sf-033')
+    await ui.post({ kind: 'pick', req: 'REQ-042' }, { in: 'nav' })
+    await settle(() => false)
+    expect((await navOf(ui))?.sel.req).toBe('REQ-042')
     expect(await ui.find({ type: 'Text', text: /in progress — implement/ })).toBeDefined() // its live phase: implement
     await ui.unmount()
   })
@@ -1454,19 +1520,19 @@ describe('0.8.0', () => {
     const many = Array.from({ length: 12 }, (_, i) => buildReq(`REQ-sf-0${40 - i}-x`, { currentPhase: 2 + (i % 3) }, false, null, i))
     atGate(on, { deck: { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: many }, strip: stripOf(many, [], () => null), focus: 'REQ-sf-035', view: undefined, gate: {} })
     on('ui.scroll', async () => ({ value: {} }) as never)
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(100, 400) })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(80, 400) }) // REQ-005: the stacked pane's REQ list
     await ui.press({ key: 'fly' }) // nothing chosen yet: ✈ lands on the REQ this session flies
-    expect((await ui.find({ key: 'strip-REQ-sf-035' }))?.props.dimColor).toBe(false)
-    await ui.press({ key: 'strip-more' })
-    const rows = (await ui.findAll({ type: 'Button' })).filter(b => /^reqs-/.test(b.key ?? '')).map(b => (b.key ?? '').slice(5))
+    expect((await ui.find({ key: 'reqs-REQ-sf-035' }))?.props.dimColor).toBe(false)
+    await ui.press({ key: 'reqs-more' })
+    const rows = (await ui.findAll({ type: 'Button' })).filter(b => /^reqs-REQ/.test(b.key ?? '')).map(b => (b.key ?? '').slice(5))
     expect(rows.length).toBe(12)
     expect(rows).toEqual(rows.slice().sort(idOrder))
     expect((await ui.find({ key: 'reqs-REQ-sf-035' }))?.text).toMatch(/▸/) // the one shown, marked
     await ui.press({ key: 'reqs-REQ-sf-030' })
-    expect(await ui.find({ key: 'tab-2' })).toBeDefined() // its phases
-    expect((await ui.find({ key: 'strip-REQ-sf-030' }))?.props.dimColor).toBe(false)
+    expect(await ui.find({ key: 'home-2' })).toBeDefined() // its phases
+    expect((await ui.find({ key: 'reqs-REQ-sf-030' }))?.props.dimColor).toBe(false)
     await ui.press({ key: 'fly' })
-    expect((await ui.find({ key: 'strip-REQ-sf-035' }))?.props.dimColor).toBe(false)
+    expect((await ui.find({ key: 'reqs-REQ-sf-035' }))?.props.dimColor).toBe(false)
     await ui.unmount()
   })
 
@@ -1535,8 +1601,8 @@ describe('0.8.1', () => {
     const sets: { key: string; value: unknown }[] = []
     on('state.set', async ($, e, next) => { sets.push({ key: String((e as { key: string }).key), value: (e as { value: unknown }).value }); return next(e) })
     atGate(on, { view: undefined, viewed: undefined }) // view and viewed left to the real state, so the press's writes land
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
-    await ui.press({ key: 'tab-3' })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 400) })
+    await tabPost(ui, 3)
     expect(sets.filter(x => x.key === 'viewed')).toEqual([])
     expect(runs).toEqual([])
     await ui.press({ key: 'diff-src/pay/startup.cs' })
@@ -1565,9 +1631,11 @@ describe('0.8.1', () => {
   const reviewDeck: FlightDeck = { vault: 'D:/repo/.adlc', scannedAt: 0, reqs: [buildReq('REQ-042-payment-retries', { currentPhase: 4, gateState: 'awaiting' }, true, 0, 0)] }
   const keyViews: { name: string; cols: number; extra: Partial<Record<Key, unknown>> }[] = [
     { name: 'the implement gate, wide', cols: 120, extra: {} },
-    { name: 'the narrow list home', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: true } } },
+    // REQ-005 TASK-007: a view stored with `home: true` no longer hides the page: the stacked pane shows the details, options lettered.
+    { name: 'stacked, a view stored with home: true', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: true } } },
     { name: 'narrow, on the gate\'s page', cols: 80, extra: { view: { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: false } } },
-    { name: 'review: five options and compose', cols: 120, extra: { deck: reviewDeck, gate: { 'REQ-042': parseMarker(MARKER) }, picks: { 'REQ-042': { C1: 'fix' } }, view: { req: 'REQ-042', tab: 4, sub: { kind: 'page' }, home: false } } },
+    // review: the details 118 wide (detailsAt(120)), so FINDINGS and its compose row are unfolded.
+    { name: 'review: five options and compose', cols: 180, extra: { deck: reviewDeck, gate: { 'REQ-042': parseMarker(MARKER) }, picks: { 'REQ-042': { C1: 'fix' } }, view: { req: 'REQ-042', tab: 4, sub: { kind: 'page' }, home: false } } },
   ]
   for (const v of keyViews) test(`no digit on any band Button; the gate's options take letters, never twice in a view: ${v.name}`, async ($, on) => {
     {
@@ -1578,8 +1646,8 @@ describe('0.8.1', () => {
       expect(hotkeys.filter(h => /^\d$/.test(h))).toEqual([])
       expect(new Set(hotkeys).size).toBe(hotkeys.length)
       const opts = keyed.filter(b => /^opt-/.test(b.key ?? ''))
-      if (v.extra.view && (v.extra.view as { home?: boolean }).home) expect(opts).toEqual([]) // the list home: the options are not on screen
-      else expect(opts.map(b => b.props.hotkey)).toEqual(['a', 'b', 'd', 'e', 'f', 'g', 'i', 'j'].slice(0, opts.length))
+      expect(opts.length).toBeGreaterThan(0)
+      expect(opts.map(b => b.props.hotkey)).toEqual(['a', 'b', 'd', 'e', 'f', 'g', 'i', 'j'].slice(0, opts.length))
       if (v.extra.deck === reviewDeck) {
         expect(opts.length).toBe(5)
         expect((await ui.find({ key: 'compose' }))?.props.hotkey).toBe('c')
@@ -1622,7 +1690,7 @@ describe('0.8.1', () => {
       for (const surface of ['terminal', 'desktop'] as const) {
         const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface, ...bandAt(120, 400) })
         expect(await ui.find({ type: 'Text', text: /another mod/ })).toBeDefined()
-        expect(await ui.find({ key: height === 'band' ? 'band-open' : 'tab-3' })).toBeDefined()
+        expect(await ui.find({ key: height === 'band' ? 'band-open' : 'size' })).toBeDefined()
         const keys = (await ui.findAll({ type: 'Button' })).map(b => b.key)
         expect(keys.filter(k => !k)).toEqual([])
         expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([])
@@ -1793,13 +1861,13 @@ const debriefAt = async (
 ) => {
   atGate(on, { deck: shipDeck, git: shipGit, trail: shipTrail(), gate: { 'REQ-042': parseMarker(SHIP_MARKER) }, view: shipView, ...extra })
   files(on, md === null ? {} : { [`${FOLDER}/debrief.md`]: md })
-  return $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(cols, rows) })
+  return $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(cols), rows) })
 }
 type Mounted = Awaited<ReturnType<typeof debriefAt>>
 /** The story never uses the mod's accent: the only autoAccept Texts are level 1's (✈, the chip), the selected tab and the recommended option. */
 const accentOutsideChrome = async (ui: Mounted) =>
   (await ui.findAll({ type: 'Text' })).filter(t => t.props.color === 'autoAccept').map(t => t.text)
-    .filter(t => !/^(✈|REQ-042|042| ship|\d \w+)$/.test(t) && !/\(recommended\)/.test(t))
+    .filter(t => !/^(✈|REQ-042|042| ship|\d \w+|▸ | payment retries)$/.test(t) && !/\(recommended\)/.test(t)) // ▸ and the title: the stacked pane's REQ row (TASK-007)
 /** A story written at `gate` (the fixture with `gate:` in its head). */
 const storyAt = (gate: string, md = DEBRIEF) => md.replace(' · for: lead', ` · gate: ${gate} · for: lead`)
 /** A deck at phase `n`, waiting at its gate. */
@@ -1820,6 +1888,19 @@ const treeRows = (n: unknown): number => {
   const rows = kidsOf(x).map(treeRows)
   return m + (p.flexDirection === 'row' ? Math.max(0, ...rows) : rows.reduce((a, b) => a + b, 0))
 }
+/** The keyed node, depth first. */
+const byKey = (n: unknown, key: string): Node | null => {
+  if (!n || typeof n !== 'object') return null
+  const x = n as Node
+  if (x.props?.key === key) return x
+  for (const c of kidsOf(x)) { const f = byKey(c, key); if (f) return f }
+  return null
+}
+/**
+ * The rows the page is folded to fit: the whole tree in the wide pane; in the stacked pane (REQ-005 TASK-007) the
+ * controls row and the details, since the REQ list and phases above them scroll away (they are not in the budget).
+ */
+const pageRows = (tree: unknown): number => { const d = byKey(tree, 'details'); return d ? 1 + treeRows(d) : treeRows(tree) }
 /** What the tree draws, top to bottom: each Text's and Button's own words, and every key. */
 const textOf = (n: unknown): string => {
   if (typeof n === 'string' || typeof n === 'number') return String(n)
@@ -2019,7 +2100,7 @@ describe('0.11.0 story: the gate page', () => {
     expect((await ui.find({ type: 'Text', text: /^STORY$/ }))?.props.color).toBe('permission')
     expect((await ui.find({ type: 'Text', text: /^cold$/ }))?.props.color).toBe('warning') // read from the head, never recomputed
     expect(await ui.find({ type: 'Text', text: /reader → full story/ })).toBeDefined()
-    expect((await ui.findAll({ type: 'Button' })).filter(b => b.text === '‹ back').length).toBe(r.cols === 80 ? 1 : 0) // narrow's one back control
+    expect((await ui.findAll({ type: 'Button' })).filter(b => b.text === '‹ back').length).toBe(0) // REQ-005 TASK-007: no back control at any width
     expect(await ui.find({ key: 'gate-debrief' })).toBeUndefined()
     expect(await ui.find({ key: 'ship-debrief' })).toBeUndefined()
     expect((await ui.find({ key: 'opt-approve' }))?.props.hotkey).toBe('a')
@@ -2099,7 +2180,8 @@ describe('0.11.0 story: the gate page', () => {
     await ui.unmount()
   })
 
-  const many = DEBRIEF.replace(/◆ core\/skills.*\n/, Array.from({ length: 20 }, (_, i) => `◆ src/f${i}.ts — what ${i} — why ${i}\n`).join(''))
+  // 24 files: the wide pane's one-row head (REQ-005) leaves 20 rows of them room at 40 rows; 24 still do not fit.
+  const many = DEBRIEF.replace(/◆ core\/skills.*\n/, Array.from({ length: 24 },(_, i) => `◆ src/f${i}.ts — what ${i} — why ${i}\n`).join(''))
     .replace(/◆ hooks\/model.*\n/, '').replace(/◇ README.*\n/, '')
   for (const [cols, rows] of [[120, 12], [120, 24], [120, 40], [100, 12], [100, 24], [100, 40], [80, 12], [80, 24], [80, 40]] as const) {
     test(`fold to fit at ${cols}×${rows}: options in the tree, nothing open past the band unless the GATE line says it scrolls`, async ($, on) => {
@@ -2107,7 +2189,7 @@ describe('0.11.0 story: the gate page', () => {
       for (const k of ['opt-approve', 'opt-revise', 'opt-merged', 'opt-abort']) expect(await ui.find({ key: k })).toBeDefined()
       const tree = await ui.drawn()
       const scrolls = !!(await ui.find({ type: 'Text', text: /taller than the band — it scrolls/ }))
-      if (!scrolls) expect(treeRows(tree)).toBeLessThanOrEqual(rows - 1)
+      if (!scrolls) expect(pageRows(tree)).toBeLessThanOrEqual(rows - 1)
       // 8 sections and 2 blocks folded, the chrome and the options are more than 11 rows: before it scrolls, the story
       // collapses to one `STORY · 8 sections ›` row (REVIEW-2 #6); only if even that does not fit, it scrolls and says so.
       const collapsed = await ui.find({ key: 'story-collapsed' })
@@ -2129,7 +2211,7 @@ describe('0.11.0 story: the gate page', () => {
 
   test('the collapsed story opens on a press — then the page scrolls, and the GATE line says so', async ($, on) => {
     const ui = await debriefAt($, on, 120, { md: many, rows: 12, view: undefined, layout: { height: 'max' } })
-    await ui.press({ key: 'tab-5' })
+    await tabPost(ui, 5)
     await ui.press({ key: 'story-collapsed' })
     expect(await ui.find({ key: 'story-collapsed' })).toBeUndefined()
     expect(order(await ui.drawn()).some(s => /^STORY · for: lead/.test(s))).toBe(true)
@@ -2183,7 +2265,7 @@ describe('0.11.0 story: the gate page', () => {
 
   test('a folded evidence block opens on a press and keeps its place', async ($, on) => {
     const ui = await debriefAt($, on, 120, { rows: 30, view: undefined, layout: { height: 'max' } })
-    await ui.press({ key: 'tab-5' })
+    await tabPost(ui, 5)
     expect(await ui.find({ key: 'fold-diffstat' })).toBeDefined()
     await ui.press({ key: 'fold-diffstat' })
     expect(await ui.find({ key: 'fold-diffstat' })).toBeUndefined()
@@ -2340,12 +2422,12 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
   }
   const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
   const no = { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
-  const WIDTH = String(118 - 18) // the story column at 120: the band's 118 less the 18-column gutter
+  const WIDTH = String(118 - 18) // the story column: the details' 118 (detailsAt(120)) less the 18-column gutter
   /** session.start's scan, a draw at 120 (the width scan() draws for next), then the heartbeat's scan. */
   const scanDrawScan = async ($: Parameters<TestBody>[0], clock: ReturnType<typeof mock.clock>) => {
     await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
     await clock.settle()
-    const first = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    const first = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 400) }) // REQ-005: the details 118 wide
     await first.unmount()
     await clock.advance(16_000)
     await clock.settle()
@@ -2359,7 +2441,7 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
     })
     await scanDrawScan($, clock)
     expect(runs.filter(r => r[0] === 'mermaid-ascii' && r[2] === WIDTH)).toEqual([['mermaid-ascii', '--max-width', WIDTH]]) // once: cached by width and source
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 400) })
     expect(await ui.find({ type: 'Text', text: /^│ Scan1 │$/ })).toBeDefined()
     expect(await ui.find({ type: 'Code' })).toBeUndefined()
     await ui.unmount()
@@ -2373,7 +2455,7 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
     })
     await scanDrawScan($, clock)
     expect(runs.filter(r => r[0] === 'mermaid-ascii' && r[2] === WIDTH).length).toBe(1) // the six-node fence is never sent
-    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(120, 400) })
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 400) })
     const codes = await ui.findAll({ type: 'Code' })
     expect(codes.length).toBe(2)
     expect(codes.every(c => c.props.language === 'mermaid' && c.props.wrap === 'truncate-end')).toBe(true)

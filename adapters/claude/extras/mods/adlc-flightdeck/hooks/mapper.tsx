@@ -12,7 +12,7 @@ import type { FlightTouched } from '../types'
 import type { A2Component, A2Surface } from './a2ui'
 import { resolveValue } from './a2ui'
 import { pathKey, plainMd, pointerSpans } from './evidence'
-import { clip, clipLeft, markSpans, ringGlyph, type TableCol } from './model'
+import { clip, clipLeft, markSpans, ringGlyph, wrapTo, type TableCol } from './model'
 import { C, DEBRIEF_GUTTER } from './theme'
 import type { CardDraw, CheckRow, Chip, FileRow, FindingRow, GateLineView, LaneCard, Line, MdRow, PhaseTab, PlanCell, Seen, StatRow, TaskRow } from './surfaces'
 
@@ -47,6 +47,8 @@ export type MapCtx = {
   collapse?: () => void
   /** PhaseStrip's `phase.go`: a tab, or a list-home row, pressed. */
   go?: (n: number) => void
+  /** The wide pane's controls row (REQ-005): `‹ REQ ›` / `‹ phase ›`, the previous (-1) or next (1) one. */
+  step?: (what: 'req' | 'phase', by: -1 | 1) => void
   /**
    * FileLink, and every path the evidence links: 0.11.0's `ref()` exactly (owner: parity) — on a terminal a Link to the
    * editorUri, elsewhere a `ref-<key>` Button that runs `code -g`; no viewed mark. Returns the element.
@@ -108,7 +110,9 @@ const faintOf = (els: Els, s: string) => { const { Text } = els; return <Text co
 /**
  * Band: the bar above the prompt. On the one row it holds the StatusLine (as `band-open`) and the ring, then `resume`
  * when the surface carries a command, then ⤢. Opened, it is the head of the cockpit: the ReqStrip and the right-hand
- * controls on one row, then the PhaseStrip, or a rule when there is none. Returns that head as a list of rows.
+ * controls on one row, then the PhaseStrip, or a rule when there is none; in the wide pane's `controls` form (REQ-005),
+ * ✈ and the step Buttons in place of the chips, and that one row alone; in the stacked pane's `list` form, that row
+ * and then the PhaseStrip's list. Returns that head as a list of rows.
  */
 const Band: Adapter = (c, a) => {
   const { Box, Text, Button } = a.els
@@ -145,9 +149,29 @@ const Band: Adapter = (c, a) => {
   const nav = a.data('nav') as { history?: boolean; settings?: boolean } | null
   const max = a.data('height') === 'max'
   const faint = (s: string) => faintOf(a.els, s)
+  // REQ-005: the wide pane's controls row. ✈ and the step Buttons are the keyboard path to another REQ or phase that
+  // needs no click into the navigator (Tab walks them); no chips and no rule (ADV-002, ADV-005).
+  // TASK-007: the stacked pane's `list` form takes the same row (no chips), then the phase list under it.
+  const controls = a.data('phaseForm') === 'controls' || a.data('phaseForm') === 'list'
+  const step = (what: 'req' | 'phase', label: string) => (
+    <Box flexDirection="row" flexShrink={0} marginRight={1}>
+      <Button key={`step-${what}-prev`} plain label="‹" onPress={() => a.ctx.step?.(what, -1)} />
+      <Text color={C.dim}> {label} </Text>
+      <Button key={`step-${what}-next`} plain label="›" onPress={() => a.ctx.step?.(what, 1)} />
+    </Box>
+  )
+  const left = controls ? (
+    <Box flexDirection="row" flexShrink={1} overflow="hidden">
+      <Box flexShrink={0} marginRight={1}>
+        <Button key="fly" plain onPress={() => a.ctx.fly?.()}><Text color={C.v}>✈</Text></Button>
+      </Box>
+      {step('req', 'REQ')}
+      {step('phase', 'phase')}
+    </Box>
+  ) : strip ? a.draw(strip) : null
   const row = (
     <Box flexDirection="row" justifyContent="space-between">
-      {(strip ? a.draw(strip) : null) as never}
+      {left as never}
       <Box flexDirection="row" flexShrink={0}>
         {(meter ? a.draw(meter) : null) as never}
         {pct !== null ? faint(' · ') : null}
@@ -161,6 +185,7 @@ const Band: Adapter = (c, a) => {
       </Box>
     </Box>
   )
+  if (controls && !phases) return [row]
   const below = phases ? a.draw(phases) : ruleOf(a.els, num(a.data('width')) ?? 0)
   return [row, ...(Array.isArray(below) ? below : [below])]
 }
@@ -233,8 +258,8 @@ const ReqStrip: Adapter = (c, a) => {
 }
 
 /**
- * PhaseStrip: the five tabs, each with its status line from 110 columns, then a rule; below the narrow cutoff, the list
- * home instead (a rule, then one row per phase with its status). Returns its rows as a list.
+ * PhaseStrip: the five tabs, each with its status line from 110 columns, then a rule; in the stacked pane's `list`
+ * form (REQ-005 TASK-007) a rule, then one row per phase with its status under it. Returns its rows as a list.
  */
 const PhaseStrip: Adapter = (c, a) => {
   const { Box, Text, Button } = a.els
@@ -244,20 +269,26 @@ const PhaseStrip: Adapter = (c, a) => {
   const go = (n: number) => () => a.ctx.go?.(n)
   if (a.data('phaseForm') === 'list') {
     const Cel = Cell(a.els)
+    // REQ-005 TASK-004: the result sits under the name, word-wrapped to W − 4 and indented 4, one row per line, so
+    // nothing is cut with `…` and the height is known (wrapTo, as the gate page pre-wraps its rows).
     return [ruleOf(a.els, W), (
       <Box flexDirection="column">
         {phases.map(p => {
           const { g: glyph, c: color } = glyphOf(p.state)
           return (
-            <Box flexDirection="row">
-              <Cel w={14}>
-                <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
-                  onPress={go(p.n)}>
-                  <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
-                </Button>
-              </Cel>
-              <Cel w={2}><Text color={color}>{glyph}</Text></Cel>
-              <Text color={C.faint} wrap="truncate">{p.status}</Text>
+            <Box flexDirection="column">
+              <Box flexDirection="row">
+                <Cel w={14}>
+                  <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
+                    onPress={go(p.n)}>
+                    <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
+                  </Button>
+                </Cel>
+                <Cel w={2}><Text color={color}>{glyph}</Text></Cel>
+              </Box>
+              {wrapTo(p.status, W - 4).map(l => (
+                <Box paddingLeft={4}><Text color={C.faint} wrap="truncate-end">{l}</Text></Box>
+              ))}
             </Box>
           )
         })}

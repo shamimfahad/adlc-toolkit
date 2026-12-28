@@ -37,12 +37,31 @@ export default {
            "children": [
             {
              "type": "Button",
-             "props": {"key":"strip-REQ-042","label":"042 ●","plain":true,"dimColor":false},
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {"type":"Text","props":{"color":"autoAccept","bold":true},"children":["042"]},
-              {"type":"Text","props":{"color":"warning"},"children":[" ","●"]}
-             ]
+             "props": {"key":"step-req-prev","label":"‹","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            },
+            {"type":"Text","props":{"color":"subtle"},"children":[" ","REQ"," "]},
+            {
+             "type": "Button",
+             "props": {"key":"step-req-next","label":"›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            }
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row","flexShrink":0,"marginRight":1},
+           "children": [
+            {
+             "type": "Button",
+             "props": {"key":"step-phase-prev","label":"‹","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
+            },
+            {"type":"Text","props":{"color":"subtle"},"children":[" ","phase"," "]},
+            {
+             "type": "Button",
+             "props": {"key":"step-phase-next","label":"›","plain":true},
+             "press": {"plugin":"adlc-flightdeck"}
             }
            ]
           }
@@ -72,66 +91,154 @@ export default {
        ]
       },
       {
+       "type": "Box",
+       "props": {"flexDirection":"column","marginTop":1},
+       "children": [
+        {
+         "type": "Text",
+         "props": {"wrap":"truncate-end"},
+         "children": [
+          {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["IN FLIGHT"]},
+          {"type":"Text","props":{"color":"inactive"},"children":[" · ","1 · by ID"]}
+         ]
+        },
+        {
+         "type": "Box",
+         "props": {"flexDirection":"column","paddingLeft":2},
+         "children": [
+          {
+           "type": "Button",
+           "props": {
+            "key": "reqs-REQ-042",
+            "label": "▸ 042 ● payment retries · at the implement gate",
+            "plain": true,
+            "dimColor": false
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {"type":"Text","props":{"color":"autoAccept"},"children":["▸ "]},
+            {"type":"Text","props":{"color":"autoAccept","bold":true},"children":["042"]},
+            {"type":"Text","props":{"color":"warning"},"children":[" ","●"]},
+            {"type":"Text","props":{"color":"autoAccept"},"children":[" ","payment retries"]},
+            {"type":"Text","props":{"color":"inactive"},"children":[" · ","at the implement gate",""]}
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
        "type": "Text",
        "props": {"color":"inactive"},
        "children": ["──────────────────────────────────────────────────────────────────────────────"]
       },
       {
        "type": "Box",
-       "props": {"flexDirection":"row"},
-       "children": [
-        {"type":"Button","props":{"key":"home","label":"‹ back","plain":true},"press":{"plugin":"adlc-flightdeck"}},
-        {"type":"Text","props":{"color":"subtle"},"children":["  ","3"," ","implement"," "]},
-        {"type":"Text","props":{"color":"warning"},"children":["●"]}
-       ]
-      },
-      {
-       "type": "Box",
        "props": {"flexDirection":"column"},
        "children": [
         {
-         "type": "Text",
-         "props": {"wrap":"truncate-end"},
-         "children": [
-          {"type":"Text","props":{"bold":true},"children":["GATE"]},
-          " ",
-          {"type":"Text","props":{"color":"warning"},"children":["●"]},
-          " ",
-          {"type":"Text","children":["awaiting — implement · round 3 · 0:05"]}
-         ]
-        },
-        {
          "type": "Box",
-         "props": {"flexDirection":"row","justifyContent":"space-between"},
+         "props": {"flexDirection":"column"},
          "children": [
           {
            "type": "Box",
-           "props": {"flexShrink":1,"overflow":"hidden"},
+           "props": {"flexDirection":"row"},
            "children": [
             {
-             "type": "Text",
-             "props": {"wrap":"truncate-end"},
+             "type": "Box",
+             "props": {"width":14,"flexShrink":0},
              "children": [
-              {"type":"Text","props":{"bold":true,"color":"permission"},"children":["STORY"]},
               {
-               "type": "Text",
-               "props": {"color":"subtle"},
-               "children": [" · for: lead — viewed 2/7 at review · 3 days since the last gate"]
+               "type": "Button",
+               "props": {"key":"home-1","label":"1 spec","plain":true,"dimColor":true},
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [{"type":"Text","children":["1"," ","spec"]}]
               }
              ]
+            },
+            {
+             "type": "Box",
+             "props": {"width":2,"flexShrink":0},
+             "children": [{"type":"Text","props":{"color":"success"},"children":["✓"]}]
             }
            ]
           },
           {
            "type": "Box",
-           "props": {"flexShrink":0,"marginLeft":2},
+           "props": {"paddingLeft":4},
+           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate-end"},"children":["cleared"]}]
+          }
+         ]
+        },
+        {
+         "type": "Box",
+         "props": {"flexDirection":"column"},
+         "children": [
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row"},
+           "children": [
+            {
+             "type": "Box",
+             "props": {"width":14,"flexShrink":0},
+             "children": [
+              {
+               "type": "Button",
+               "props": {"key":"home-2","label":"2 architect","plain":true,"dimColor":true},
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [{"type":"Text","children":["2"," ","architect"]}]
+              }
+             ]
+            },
+            {
+             "type": "Box",
+             "props": {"width":2,"flexShrink":0},
+             "children": [{"type":"Text","props":{"color":"success"},"children":["✓"]}]
+            }
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"paddingLeft":4},
+           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate-end"},"children":["cleared"]}]
+          }
+         ]
+        },
+        {
+         "type": "Box",
+         "props": {"flexDirection":"column"},
+         "children": [
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row"},
+           "children": [
+            {
+             "type": "Box",
+             "props": {"width":14,"flexShrink":0},
+             "children": [
+              {
+               "type": "Button",
+               "props": {"key":"home-3","label":"3 implement","plain":true,"dimColor":false,"autoFocus":true},
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [{"type":"Text","props":{"color":"autoAccept"},"children":["3"," ","implement"]}]
+              }
+             ]
+            },
+            {
+             "type": "Box",
+             "props": {"width":2,"flexShrink":0},
+             "children": [{"type":"Text","props":{"color":"warning"},"children":["●"]}]
+            }
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"paddingLeft":4},
            "children": [
             {
              "type": "Text",
-             "children": [
-              {"type":"Text","props":{"color":"warning"},"children":["cold"]},
-              {"type":"Text","props":{"color":"subtle"},"children":[" reader → ","full story"]}
-             ]
+             "props": {"color":"inactive","wrap":"truncate-end"},
+             "children": ["last: approve · viewed 1/3 · waiting 0:05"]
             }
            ]
           }
@@ -142,211 +249,131 @@ export default {
          "props": {"flexDirection":"column"},
          "children": [
           {
-           "type": "Button",
-           "props": {
-            "key": "story-in-one-breath",
-            "label": "IN ONE BREATH                                                              ×",
-            "plain": true
-           },
-           "press": {"plugin":"adlc-flightdeck"},
+           "type": "Box",
+           "props": {"flexDirection":"row"},
            "children": [
             {
-             "type": "Text",
-             "props": {"wrap":"truncate-end"},
+             "type": "Box",
+             "props": {"width":14,"flexShrink":0},
              "children": [
-              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["IN ONE BREATH "]},
-              {"type":"Text","children":["                                                            "]},
-              {"type":"Text","props":{"color":"subtle"},"children":[" ×"]}
+              {
+               "type": "Button",
+               "props": {"key":"home-4","label":"4 review","plain":true,"dimColor":true},
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [{"type":"Text","children":["4"," ","review"]}]
+              }
              ]
+            },
+            {
+             "type": "Box",
+             "props": {"width":2,"flexShrink":0},
+             "children": [{"type":"Text","props":{"color":"inactive"},"children":["○"]}]
             }
            ]
           },
           {
            "type": "Box",
-           "props": {"flexDirection":"column","paddingLeft":2},
-           "children": [
-            {
-             "type": "Text",
-             "props": {"wrap":"truncate-end"},
-             "children": [{"type":"Text","children":["The pane tells the story of a REQ."]}]
-            },
-            {
-             "type": "Text",
-             "props": {"wrap":"truncate-end"},
-             "children": [{"type":"Text","children":["One file, eight sections."]}]
-            }
-           ]
+           "props": {"paddingLeft":4},
+           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate-end"},"children":["opens after implement"]}]
           }
          ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-why",
-          "label": "WHY           today → nothing · after → debrief.md — requirement.md        ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WHY           "]},
-            {"type":"Text","children":["today → nothing · after → debrief.md — requirement.md       "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-what-changed",
-          "label": "WHAT CHANGED  3 files · ◆ 2 planned ◇ 1                                    ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WHAT CHANGED  "]},
-            {"type":"Text","children":["3 files · ◆ 2 planned ◇ 1                                   "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-how",
-          "label": "HOW           T1,T2 → T3 · 3 agents — ADR-003                              ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["HOW           "]},
-            {"type":"Text","children":["T1,T2 → T3 · 3 agents — ADR-003                             "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-what-was-checked",
-          "label": "CHECKED       ✓ tests 41/41 — verify-output.md:14                          ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["CHECKED       "]},
-            {"type":"Text","children":["✓ tests 41/41 — verify-output.md:14                         "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-what-to-watch",
-          "label": "WATCH         ⚠ the pin is not verified live — README · Debrief            ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WATCH         "]},
-            {"type":"Text","children":["⚠ the pin is not verified live — README · Debrief           "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-say-it-to-your-lead",
-          "label": "SAY IT        \"I added a debrief.\"                                         ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["SAY IT        "]},
-            {"type":"Text","children":["\"I added a debrief.\"                                        "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {
-          "key": "story-questions-you-may-get",
-          "label": "QUESTIONS     1 · why not a dialog?                                        ›",
-          "plain": true
-         },
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["QUESTIONS     "]},
-            {"type":"Text","children":["1 · why not a dialog?                                       "]},
-            {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Button",
-         "props": {"key":"fold-files","label":"FILES  2 tasks · 3 files · viewed 1/3 ›","plain":true},
-         "press": {"plugin":"adlc-flightdeck"},
-         "children": [
-          {
-           "type": "Text",
-           "props": {"wrap":"truncate-end"},
-           "children": [
-            {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["FILES"]},
-            {"type":"Text","props":{"color":"subtle"},"children":["  ","2 tasks · 3 files · viewed 1/3"," ›"]}
-           ]
-          }
-         ]
-        },
-        {
-         "type": "Text",
-         "props": {"color":"inactive"},
-         "children": ["──────────────────────────────────────────────────────────────────────────────"]
         },
         {
          "type": "Box",
-         "props": {"flexDirection":"column","paddingLeft":2},
+         "props": {"flexDirection":"column"},
+         "children": [
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row"},
+           "children": [
+            {
+             "type": "Box",
+             "props": {"width":14,"flexShrink":0},
+             "children": [
+              {
+               "type": "Button",
+               "props": {"key":"home-5","label":"5 ship","plain":true,"dimColor":true},
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [{"type":"Text","children":["5"," ","ship"]}]
+              }
+             ]
+            },
+            {
+             "type": "Box",
+             "props": {"width":2,"flexShrink":0},
+             "children": [{"type":"Text","props":{"color":"inactive"},"children":["○"]}]
+            }
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"paddingLeft":4},
+           "children": [{"type":"Text","props":{"color":"inactive","wrap":"truncate-end"},"children":["not started"]}]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "Text",
+       "props": {"color":"inactive"},
+       "children": ["──────────────────────────────────────────────────────────────────────────────"]
+      },
+      {
+       "type": "Box",
+       "props": {"key":"details","flexDirection":"column"},
+       "children": [
+        {
+         "type": "Box",
+         "props": {"flexDirection":"column"},
          "children": [
           {
            "type": "Text",
            "props": {"wrap":"truncate-end"},
-           "children": ["2 of 3 changed files not viewed · 7/7 tasks landed. Run the commits?"]
+           "children": [
+            {"type":"Text","props":{"bold":true},"children":["GATE"]},
+            " ",
+            {"type":"Text","props":{"color":"warning"},"children":["●"]},
+            " ",
+            {"type":"Text","children":["awaiting — implement · round 3 · 0:05"]}
+           ]
+          },
+          {
+           "type": "Box",
+           "props": {"flexDirection":"row","justifyContent":"space-between"},
+           "children": [
+            {
+             "type": "Box",
+             "props": {"flexShrink":1,"overflow":"hidden"},
+             "children": [
+              {
+               "type": "Text",
+               "props": {"wrap":"truncate-end"},
+               "children": [
+                {"type":"Text","props":{"bold":true,"color":"permission"},"children":["STORY"]},
+                {
+                 "type": "Text",
+                 "props": {"color":"subtle"},
+                 "children": [" · for: lead — viewed 2/7 at review · 3 days since the last gate"]
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "type": "Box",
+             "props": {"flexShrink":0,"marginLeft":2},
+             "children": [
+              {
+               "type": "Text",
+               "children": [
+                {"type":"Text","props":{"color":"warning"},"children":["cold"]},
+                {"type":"Text","props":{"color":"subtle"},"children":[" reader → ","full story"]}
+               ]
+              }
+             ]
+            }
+           ]
           },
           {
            "type": "Box",
@@ -355,36 +382,9 @@ export default {
             {
              "type": "Button",
              "props": {
-              "key": "opt-approve",
-              "label": "approve (recommended)  → run the commits in commits-draft.md, then /review",
-              "hotkey": "a",
-              "plain": true,
-              "dimColor": false
-             },
-             "press": {"plugin":"adlc-flightdeck"},
-             "children": [
-              {
-               "type": "Text",
-               "props": {"color":"autoAccept","wrap":"truncate-end"},
-               "children": [
-                "approve (recommended)",
-                {
-                 "type": "Text",
-                 "props": {"color":"subtle"},
-                 "children": ["  → ","run the commits in commits-draft.md, then /review"]
-                }
-               ]
-              }
-             ]
-            },
-            {
-             "type": "Button",
-             "props": {
-              "key": "opt-revise",
-              "label": "revise <what>  → I change the code, re-check, ask again",
-              "hotkey": "b",
-              "plain": true,
-              "dimColor": false
+              "key": "story-in-one-breath",
+              "label": "IN ONE BREATH                                                              ×",
+              "plain": true
              },
              "press": {"plugin":"adlc-flightdeck"},
              "children": [
@@ -392,67 +392,311 @@ export default {
                "type": "Text",
                "props": {"wrap":"truncate-end"},
                "children": [
-                "revise <what>",
-                {"type":"Text","props":{"color":"subtle"},"children":["  → ","I change the code, re-check, ask again"]}
+                {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["IN ONE BREATH "]},
+                {"type":"Text","children":["                                                            "]},
+                {"type":"Text","props":{"color":"subtle"},"children":[" ×"]}
                ]
               }
              ]
             },
             {
-             "type": "Button",
-             "props": {
-              "key": "opt-abort",
-              "label": "abort  → discards the uncommitted code; cleanup commands follow",
-              "hotkey": "d",
-              "plain": true,
-              "dimColor": false
-             },
-             "press": {"plugin":"adlc-flightdeck"},
+             "type": "Box",
+             "props": {"flexDirection":"column","paddingLeft":2},
              "children": [
               {
                "type": "Text",
                "props": {"wrap":"truncate-end"},
-               "children": [
-                "abort",
-                {
-                 "type": "Text",
-                 "props": {"color":"subtle"},
-                 "children": ["  → ","discards the uncommitted code; cleanup commands follow"]
-                }
-               ]
+               "children": [{"type":"Text","children":["The pane tells the story of a REQ."]}]
+              },
+              {
+               "type": "Text",
+               "props": {"wrap":"truncate-end"},
+               "children": [{"type":"Text","children":["One file, eight sections."]}]
               }
              ]
             }
            ]
           },
           {
-           "type": "Box",
-           "props": {"flexDirection":"row"},
+           "type": "Button",
+           "props": {
+            "key": "story-why",
+            "label": "WHY           today → nothing · after → debrief.md — requirement.md        ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
            "children": [
             {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WHY           "]},
+              {"type":"Text","children":["today → nothing · after → debrief.md — requirement.md       "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-what-changed",
+            "label": "WHAT CHANGED  3 files · ◆ 2 planned ◇ 1                                    ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WHAT CHANGED  "]},
+              {"type":"Text","children":["3 files · ◆ 2 planned ◇ 1                                   "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-how",
+            "label": "HOW           T1,T2 → T3 · 3 agents — ADR-003                              ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["HOW           "]},
+              {"type":"Text","children":["T1,T2 → T3 · 3 agents — ADR-003                             "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-what-was-checked",
+            "label": "CHECKED       ✓ tests 41/41 — verify-output.md:14                          ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["CHECKED       "]},
+              {"type":"Text","children":["✓ tests 41/41 — verify-output.md:14                         "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-what-to-watch",
+            "label": "WATCH         ⚠ the pin is not verified live — README · Debrief            ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["WATCH         "]},
+              {"type":"Text","children":["⚠ the pin is not verified live — README · Debrief           "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-say-it-to-your-lead",
+            "label": "SAY IT        \"I added a debrief.\"                                         ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["SAY IT        "]},
+              {"type":"Text","children":["\"I added a debrief.\"                                        "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {
+            "key": "story-questions-you-may-get",
+            "label": "QUESTIONS     1 · why not a dialog?                                        ›",
+            "plain": true
+           },
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["QUESTIONS     "]},
+              {"type":"Text","children":["1 · why not a dialog?                                       "]},
+              {"type":"Text","props":{"color":"subtle"},"children":[" ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Button",
+           "props": {"key":"fold-files","label":"FILES  2 tasks · 3 files · viewed 1/3 ›","plain":true},
+           "press": {"plugin":"adlc-flightdeck"},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": [
+              {"type":"Text","props":{"bold":true,"color":"subtle"},"children":["FILES"]},
+              {"type":"Text","props":{"color":"subtle"},"children":["  ","2 tasks · 3 files · viewed 1/3"," ›"]}
+             ]
+            }
+           ]
+          },
+          {
+           "type": "Text",
+           "props": {"color":"inactive"},
+           "children": ["──────────────────────────────────────────────────────────────────────────────"]
+          },
+          {
+           "type": "Box",
+           "props": {"flexDirection":"column","paddingLeft":2},
+           "children": [
+            {
+             "type": "Text",
+             "props": {"wrap":"truncate-end"},
+             "children": ["2 of 3 changed files not viewed · 7/7 tasks landed. Run the commits?"]
+            },
+            {
              "type": "Box",
-             "props": {"flexShrink":0},
+             "props": {"flexDirection":"column"},
              "children": [
               {
                "type": "Button",
-               "props": {"key":"compact-first","label":"[⟳ compact first]","plain":true,"dimColor":false},
+               "props": {
+                "key": "opt-approve",
+                "label": "approve (recommended)  → run the commits in commits-draft.md, then /review",
+                "hotkey": "a",
+                "plain": true,
+                "dimColor": false
+               },
                "press": {"plugin":"adlc-flightdeck"},
                "children": [
-                {"type":"Text","props":{"color":"inactive"},"children":["["]},
-                {"type":"Text","children":["⟳ compact first"]},
-                {"type":"Text","props":{"color":"inactive"},"children":["]"]}
+                {
+                 "type": "Text",
+                 "props": {"color":"autoAccept","wrap":"truncate-end"},
+                 "children": [
+                  "approve (recommended)",
+                  {
+                   "type": "Text",
+                   "props": {"color":"subtle"},
+                   "children": ["  → ","run the commits in commits-draft.md, then /review"]
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "type": "Button",
+               "props": {
+                "key": "opt-revise",
+                "label": "revise <what>  → I change the code, re-check, ask again",
+                "hotkey": "b",
+                "plain": true,
+                "dimColor": false
+               },
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [
+                {
+                 "type": "Text",
+                 "props": {"wrap":"truncate-end"},
+                 "children": [
+                  "revise <what>",
+                  {
+                   "type": "Text",
+                   "props": {"color":"subtle"},
+                   "children": ["  → ","I change the code, re-check, ask again"]
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "type": "Button",
+               "props": {
+                "key": "opt-abort",
+                "label": "abort  → discards the uncommitted code; cleanup commands follow",
+                "hotkey": "d",
+                "plain": true,
+                "dimColor": false
+               },
+               "press": {"plugin":"adlc-flightdeck"},
+               "children": [
+                {
+                 "type": "Text",
+                 "props": {"wrap":"truncate-end"},
+                 "children": [
+                  "abort",
+                  {
+                   "type": "Text",
+                   "props": {"color":"subtle"},
+                   "children": ["  → ","discards the uncommitted code; cleanup commands follow"]
+                  }
+                 ]
+                }
                ]
               }
              ]
             },
             {
              "type": "Box",
-             "props": {"flexShrink":1,"overflow":"hidden"},
+             "props": {"flexDirection":"row"},
              "children": [
               {
-               "type": "Text",
-               "props": {"color":"subtle","wrap":"truncate-end"},
-               "children": ["  ","","compacting keeps the gate decision and open finding IDs",""]
+               "type": "Box",
+               "props": {"flexShrink":0},
+               "children": [
+                {
+                 "type": "Button",
+                 "props": {"key":"compact-first","label":"[⟳ compact first]","plain":true,"dimColor":false},
+                 "press": {"plugin":"adlc-flightdeck"},
+                 "children": [
+                  {"type":"Text","props":{"color":"inactive"},"children":["["]},
+                  {"type":"Text","children":["⟳ compact first"]},
+                  {"type":"Text","props":{"color":"inactive"},"children":["]"]}
+                 ]
+                }
+               ]
+              },
+              {
+               "type": "Box",
+               "props": {"flexShrink":1,"overflow":"hidden"},
+               "children": [
+                {
+                 "type": "Text",
+                 "props": {"color":"subtle","wrap":"truncate-end"},
+                 "children": ["  ","","compacting keeps the gate decision and open finding IDs",""]
+                }
+               ]
               }
              ]
             }

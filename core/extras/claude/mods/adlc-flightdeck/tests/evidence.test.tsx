@@ -274,9 +274,11 @@ const settings = { openOnStart: false, band: true, cards: true, narrowAt: 84, sh
 const state = (on: On, key: 'deck' | 'lanes' | 'focus' | 'fuel' | 'agents' | 'now' | 'view' | 'items' | 'settings' | 'trail' | 'filters' | 'git' | 'viewed' | 'picks' | 'gate' | 'strip' | 'layout' | 'pending', value: unknown) =>
   on('state.get', { plugin: 'adlc-flightdeck', key } as never, async () => ({ value: { value, version: 1 } }) as never)
 // 0.7.0: the cockpit is the above-prompt band at full height (`max`); no pane.
+// REQ-005: on the terminal the page is the wide pane's details column; a band 60 wider (the navigator's 28 + 30 and
+// its gaps) gives it the 118 columns these pages were written for. The desktop stacks: its page is the band's width.
 const PANE_PROPS = { hasSurvey: false, isWorking: false, maxRows: 400, bodyColumns: 120, scroll: { offset: 0, bodyRows: 399 }, view: {} }
 export const mountPane = ($: Parameters<TestBody>[0], surface: 'terminal' | 'desktop') =>
-  $.ui.mount({ plugin: 'adlc-flightdeck', surface, component: 'AbovePrompt', props: PANE_PROPS, viewport: { columns: 124, rows: 800 } })
+  $.ui.mount({ plugin: 'adlc-flightdeck', surface, component: 'AbovePrompt', props: { ...PANE_PROPS, bodyColumns: surface === 'terminal' ? 180 : 120 }, viewport: { columns: 184, rows: 800 } })
 /** The same REQ standing at another phase's open gate. */
 const deckAt = (phase: number): FlightDeck => ({ ...deck, reqs: [buildReq('REQ-042-payment-retries', { currentPhase: phase, gateState: 'awaiting', workPath: 'D:/repo', branch: 'feat/REQ-042', taskStatus: { 'TASK-001': 'complete' } }, true, 0, 0)] })
 export const common = (on: On, tab: number, viewed: unknown = {}, d: FlightDeck = deck) => {
@@ -292,7 +294,7 @@ export const common = (on: On, tab: number, viewed: unknown = {}, d: FlightDeck 
   state(on, 'viewed', viewed)
   state(on, 'picks', {})
   state(on, 'fuel', { 'REQ-042': { implement: { fresh: 48_000, read: 20_800_000, wrote: 12_000 } } })
-  state(on, 'view', { req: 'REQ-042', tab, sub: { kind: 'page' } })
+  state(on, 'view', { req: 'REQ-042', tab, sub: { kind: 'page' }, home: false }) // home: false — the stacked pane shows the page, not the list
 }
 
 describe('evidence pages', () => {

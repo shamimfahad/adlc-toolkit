@@ -13,59 +13,63 @@ import g10 from './bug-4-verify-gate-max-120'
 import g11 from './bug-4-verify-gate-open-120'
 import g12 from './bug-5-ship-gate-max-120'
 import g13 from './fold-collapsed-100x15'
-import g14 from './fold-collapsed-120x12'
+import g14 from './fold-collapsed-120x11'
 import g15 from './fold-collapsed-120x14'
 import g16 from './fold-drop-compact-120x21'
-import g17 from './fold-drop-compact-80x22'
+import g17 from './fold-drop-compact-80x21'
 import g18 from './fold-drop-compact-cut-120x40'
-import g19 from './fold-drop-summary-120x20'
-import g20 from './fold-drop-summary-80x21'
+import g19 from './fold-drop-summary-120x19'
+import g20 from './fold-drop-summary-80x19'
 import g21 from './fold-none-120x400'
 import g22 from './fold-scrolls-120x8'
-import g23 from './fold-scrolls-80x12'
+import g23 from './fold-scrolls-80x10'
 import g24 from './req-1-spec-gate-max-100'
 import g25 from './req-1-spec-gate-max-120'
 import g26 from './req-1-spec-gate-max-80'
 import g27 from './req-1-spec-gate-open-120'
 import g28 from './req-2-architect-gate-max-100'
 import g29 from './req-2-architect-gate-max-120'
-import g30 from './req-2-architect-gate-max-80'
-import g31 from './req-2-architect-gate-open-120'
-import g32 from './req-2-cleared-max-120'
-import g33 from './req-2-cleared-max-80'
-import g34 from './req-3-cleared-boundary-max-120'
-import g35 from './req-3-implement-gate-max-100'
-import g36 from './req-3-implement-gate-max-120'
-import g37 from './req-3-implement-gate-max-120-compactfirst'
-import g38 from './req-3-implement-gate-max-120-desktop'
-import g39 from './req-3-implement-gate-max-120-nogit'
-import g40 from './req-3-implement-gate-max-120-nostory'
-import g41 from './req-3-implement-gate-max-120-working'
-import g42 from './req-3-implement-gate-max-80'
-import g43 from './req-3-implement-gate-open-120'
-import g44 from './req-3-implement-home-80'
-import g45 from './req-3-in-progress-max-120'
-import g46 from './req-3-in-progress-max-80'
-import g47 from './req-4-review-gate-max-100'
-import g48 from './req-4-review-gate-max-120'
-import g49 from './req-4-review-gate-max-80'
-import g50 from './req-4-review-gate-open-120'
-import g51 from './req-4-review-picked-max-120'
-import g52 from './req-4-review-picked-max-80'
-import g53 from './req-5-not-reached-max-120'
-import g54 from './req-5-not-reached-open-120'
-import g55 from './req-5-ship-gate-max-100'
-import g56 from './req-5-ship-gate-max-120'
-import g57 from './req-5-ship-gate-max-120-desktop'
-import g58 from './req-5-ship-gate-max-120-nostory'
-import g59 from './req-5-ship-gate-max-80'
-import g60 from './req-5-ship-gate-open-120'
-import g61 from './req-5-ship-gate-open-80'
-import g62 from './task-plan-gate-max-120'
-import g63 from './task-plan-gate-max-80'
-import g64 from './task-plan-gate-open-120'
-import g65 from './task-ship-gate-max-120'
-import g66 from './task-ship-gate-max-80'
+import g30 from './req-2-architect-gate-max-180'
+import g31 from './req-2-architect-gate-max-80'
+import g32 from './req-2-architect-gate-open-120'
+import g33 from './req-2-cleared-max-120'
+import g34 from './req-2-cleared-max-80'
+import g35 from './req-3-cleared-boundary-max-120'
+import g36 from './req-3-implement-gate-max-100'
+import g37 from './req-3-implement-gate-max-120'
+import g38 from './req-3-implement-gate-max-120-compactfirst'
+import g39 from './req-3-implement-gate-max-120-desktop'
+import g40 from './req-3-implement-gate-max-120-nogit'
+import g41 from './req-3-implement-gate-max-120-nostory'
+import g42 from './req-3-implement-gate-max-120-working'
+import g43 from './req-3-implement-gate-max-80'
+import g44 from './req-3-implement-gate-max-84'
+import g45 from './req-3-implement-gate-open-120'
+import g46 from './req-3-implement-home-80'
+import g47 from './req-3-in-progress-max-120'
+import g48 from './req-3-in-progress-max-80'
+import g49 from './req-4-review-gate-max-100'
+import g50 from './req-4-review-gate-max-120'
+import g51 from './req-4-review-gate-max-180'
+import g52 from './req-4-review-gate-max-80'
+import g53 from './req-4-review-gate-open-120'
+import g54 from './req-4-review-picked-max-120'
+import g55 from './req-4-review-picked-max-180'
+import g56 from './req-4-review-picked-max-80'
+import g57 from './req-5-not-reached-max-120'
+import g58 from './req-5-not-reached-open-120'
+import g59 from './req-5-ship-gate-max-100'
+import g60 from './req-5-ship-gate-max-120'
+import g61 from './req-5-ship-gate-max-120-desktop'
+import g62 from './req-5-ship-gate-max-120-nostory'
+import g63 from './req-5-ship-gate-max-80'
+import g64 from './req-5-ship-gate-open-120'
+import g65 from './req-5-ship-gate-open-80'
+import g66 from './task-plan-gate-max-120'
+import g67 from './task-plan-gate-max-80'
+import g68 from './task-plan-gate-open-120'
+import g69 from './task-ship-gate-max-120'
+import g70 from './task-ship-gate-max-80'
 
 export default {
   'band-gate-120': g0,
@@ -82,57 +86,61 @@ export default {
   'bug-4-verify-gate-open-120': g11,
   'bug-5-ship-gate-max-120': g12,
   'fold-collapsed-100x15': g13,
-  'fold-collapsed-120x12': g14,
+  'fold-collapsed-120x11': g14,
   'fold-collapsed-120x14': g15,
   'fold-drop-compact-120x21': g16,
-  'fold-drop-compact-80x22': g17,
+  'fold-drop-compact-80x21': g17,
   'fold-drop-compact-cut-120x40': g18,
-  'fold-drop-summary-120x20': g19,
-  'fold-drop-summary-80x21': g20,
+  'fold-drop-summary-120x19': g19,
+  'fold-drop-summary-80x19': g20,
   'fold-none-120x400': g21,
   'fold-scrolls-120x8': g22,
-  'fold-scrolls-80x12': g23,
+  'fold-scrolls-80x10': g23,
   'req-1-spec-gate-max-100': g24,
   'req-1-spec-gate-max-120': g25,
   'req-1-spec-gate-max-80': g26,
   'req-1-spec-gate-open-120': g27,
   'req-2-architect-gate-max-100': g28,
   'req-2-architect-gate-max-120': g29,
-  'req-2-architect-gate-max-80': g30,
-  'req-2-architect-gate-open-120': g31,
-  'req-2-cleared-max-120': g32,
-  'req-2-cleared-max-80': g33,
-  'req-3-cleared-boundary-max-120': g34,
-  'req-3-implement-gate-max-100': g35,
-  'req-3-implement-gate-max-120': g36,
-  'req-3-implement-gate-max-120-compactfirst': g37,
-  'req-3-implement-gate-max-120-desktop': g38,
-  'req-3-implement-gate-max-120-nogit': g39,
-  'req-3-implement-gate-max-120-nostory': g40,
-  'req-3-implement-gate-max-120-working': g41,
-  'req-3-implement-gate-max-80': g42,
-  'req-3-implement-gate-open-120': g43,
-  'req-3-implement-home-80': g44,
-  'req-3-in-progress-max-120': g45,
-  'req-3-in-progress-max-80': g46,
-  'req-4-review-gate-max-100': g47,
-  'req-4-review-gate-max-120': g48,
-  'req-4-review-gate-max-80': g49,
-  'req-4-review-gate-open-120': g50,
-  'req-4-review-picked-max-120': g51,
-  'req-4-review-picked-max-80': g52,
-  'req-5-not-reached-max-120': g53,
-  'req-5-not-reached-open-120': g54,
-  'req-5-ship-gate-max-100': g55,
-  'req-5-ship-gate-max-120': g56,
-  'req-5-ship-gate-max-120-desktop': g57,
-  'req-5-ship-gate-max-120-nostory': g58,
-  'req-5-ship-gate-max-80': g59,
-  'req-5-ship-gate-open-120': g60,
-  'req-5-ship-gate-open-80': g61,
-  'task-plan-gate-max-120': g62,
-  'task-plan-gate-max-80': g63,
-  'task-plan-gate-open-120': g64,
-  'task-ship-gate-max-120': g65,
-  'task-ship-gate-max-80': g66,
+  'req-2-architect-gate-max-180': g30,
+  'req-2-architect-gate-max-80': g31,
+  'req-2-architect-gate-open-120': g32,
+  'req-2-cleared-max-120': g33,
+  'req-2-cleared-max-80': g34,
+  'req-3-cleared-boundary-max-120': g35,
+  'req-3-implement-gate-max-100': g36,
+  'req-3-implement-gate-max-120': g37,
+  'req-3-implement-gate-max-120-compactfirst': g38,
+  'req-3-implement-gate-max-120-desktop': g39,
+  'req-3-implement-gate-max-120-nogit': g40,
+  'req-3-implement-gate-max-120-nostory': g41,
+  'req-3-implement-gate-max-120-working': g42,
+  'req-3-implement-gate-max-80': g43,
+  'req-3-implement-gate-max-84': g44,
+  'req-3-implement-gate-open-120': g45,
+  'req-3-implement-home-80': g46,
+  'req-3-in-progress-max-120': g47,
+  'req-3-in-progress-max-80': g48,
+  'req-4-review-gate-max-100': g49,
+  'req-4-review-gate-max-120': g50,
+  'req-4-review-gate-max-180': g51,
+  'req-4-review-gate-max-80': g52,
+  'req-4-review-gate-open-120': g53,
+  'req-4-review-picked-max-120': g54,
+  'req-4-review-picked-max-180': g55,
+  'req-4-review-picked-max-80': g56,
+  'req-5-not-reached-max-120': g57,
+  'req-5-not-reached-open-120': g58,
+  'req-5-ship-gate-max-100': g59,
+  'req-5-ship-gate-max-120': g60,
+  'req-5-ship-gate-max-120-desktop': g61,
+  'req-5-ship-gate-max-120-nostory': g62,
+  'req-5-ship-gate-max-80': g63,
+  'req-5-ship-gate-open-120': g64,
+  'req-5-ship-gate-open-80': g65,
+  'task-plan-gate-max-120': g66,
+  'task-plan-gate-max-80': g67,
+  'task-plan-gate-open-120': g68,
+  'task-ship-gate-max-120': g69,
+  'task-ship-gate-max-80': g70,
 } as Record<string, unknown>
