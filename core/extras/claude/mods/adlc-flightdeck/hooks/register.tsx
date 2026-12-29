@@ -2343,8 +2343,8 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   }
   // The stacked pane (REQ-005 TASK-007): below `narrowAt`, when the details would be under DETAILS_MIN wide, off the
   // terminal, with no `Client` element, or after the navigator faulted. One layout for all five, top to bottom: the
-  // controls row (no chips), the REQ list, the phases (PhaseStrip's list form, results wrapped), a rule, then the details at the full width. Nothing
-  // hides another (no list home, no `‹ back`): the pane scrolls.
+  // controls row (no chips), the REQ list, the phases (PhaseStrip's list form, results wrapped), a rule, then the
+  // details at the full width. Nothing hides another (no list home, no `‹ back`): the pane scrolls.
   const [controlsRow, ...phaseRows] = head('list')
   return frame(controlsRow, stackedReqs(), ...phaseRows, <Text color={C.faint}>{'─'.repeat(W)}</Text>,
     <Box key="details" flexDirection="column">{body as never}</Box>)

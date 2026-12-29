@@ -199,7 +199,8 @@ shown, then that phase's page (the details). There are no phase tabs and no REQ 
 
 **When it stacks.** The cockpit draws one column, top to bottom, when the band is below *narrow below* (84
 columns by default), when the details would be under 36 columns, in the desktop app (any surface but the terminal),
-and for the rest of the session after the navigator region faults. Then it is the controls row; the REQ list, at
+when the engine has no `Client` element to draw the lists, and for the rest of the session after the navigator
+region faults. Then it is the controls row; the REQ list, at
 most five rows round the one shown and then a `+n more` button that opens the whole list; the phases with their
 results; a rule; and the details at the full width. Nothing hides anything else: the cockpit scrolls past the lists.
 The rows are buttons: click them, or Tab / Enter once the band has focus.

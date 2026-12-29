@@ -153,7 +153,7 @@ Use both. They serve different purposes.
 
 **Why it exists:** Stubs answer with a fixed version and shape; the engine checks both.
 
-**Don't:** Don't stub atoms a press or scan writes (open tabs with a `tab-<n>` press instead of seeding `view`); return `{ text: e.text }` from `prompt.submit`; match stubbed paths with `endsWith`; write the clock hooks yourself to refuse a timer; test adapters through the mod's own render; throw, don't `expect`, in describe-time helpers.
+**Don't:** Don't stub atoms a press or scan writes (open a phase with a `home-<n>` press in the stacked pane or `step-phase-next`/`-prev` at any width, instead of seeding `view`; the wide pane's phase list is a Client, G26); return `{ text: e.text }` from `prompt.submit`; match stubbed paths with `endsWith`; write the clock hooks yourself to refuse a timer; test adapters through the mod's own render; throw, don't `expect`, in describe-time helpers.
 
 **Related:** [[knowledge/gotchas#^g16|G16]]
 
@@ -179,7 +179,7 @@ Use both. They serve different purposes.
 
 **Related:** [[knowledge/gotchas#^g19|G19]]
 
-## G19 — The flightdeck goldens are 0.11.0's and machine-independent ^g19
+## G19 — The flightdeck goldens: only the band cells are 0.11.0's; the rest are recaptured on purpose and listed ^g19
 
 | Field | Value |
 |---|---|
@@ -195,7 +195,7 @@ Use both. They serve different purposes.
 
 **Why it's surprising:** A refreshed golden looks like a fix and silently changes the contract.
 
-**Why it exists:** Parity with 0.11.0 is the renderer's proof (ADR-005); a golden that differs is a bug.
+**Why it exists:** Parity with the last deliberate capture is the renderer's proof (ADR-005); every recapture is listed here, and any other golden that differs is a bug.
 
 **Don't:** Never regenerate a golden to make a test pass. Keep clock times out of fixtures, check capture under `TZ=UTC` too, and prove provenance by replaying the parity test against `git show HEAD:` copies of the old hooks in a scratch copy.
 
@@ -332,3 +332,69 @@ Use both. They serve different purposes.
 **Don't:** Never read JSON through `cached()`. Read `pipeline-state.json` with `$.fs.read`, and keep only the fields you need when caching across many folders.
 
 **Related:** [[knowledge/lessons/LESSON-BUG-001-3-newer-run-wins-every-effect|L-BUG-001-3]]
+
+## G26 — A mod `Client` in the test kit: drawn only by the mod, posts unseen by tests ^g26
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-28 |
+| REQ | REQ-005 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** A `Client` drawn by a test's own `ui.render` hook is refused at mount ("loaded no surface module"); a test's `on('ui.message')` never sees the Client's posts; a post's `e.module` is the path under the plugin folder (`hooks/navigator.tsx`), not the literal `./navigator.tsx`; the drawn tree drops a `Text`'s `key`; the kit has no way to raise `ui.fault`, and a hook's `.catch(...)` changes nothing a test can see. A Client takes keys only after a click and is not in the Tab ring.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/navigator.test.tsx`, `hooks/navigator.tsx`, the `ui.message` hook in `hooks/register.tsx`.
+
+**Why it's surprising:** Each looks like a broken Client or a missing post, not a kit rule.
+
+**Why it exists:** The kit loads a test's hooks as a separate `test:` plugin, and Client posts go only to the plugin that drew the Client.
+
+**Don't:** Draw a Client from a test; assert on a post from a test hook (assert what the mod's hook did: state, redraw, a log line); match `e.module` on `./…`; find a Text by `key`; expect a test to prove a fault path or a `.catch` — keep the decision pure (LESSON-REQ-005-3) and live-check the wiring; leave any action Client-only (give it a Button).
+
+**Related:** [[knowledge/gotchas#^g24|G24]], [[knowledge/gotchas#^g27|G27]]
+
+## G27 — Client props past 100,000 characters drop the whole band ^g27
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-28 |
+| REQ | REQ-005 |
+| Component | flightdeck |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** When a `Client`'s `props` serialise to more than 100,000 characters, the engine refuses the whole band tree: the `ui.render` hook is skipped, the pane disappears, and no Client fault fires.
+
+**Where:** `NAV_REQS_MAX` and the navigator props in `core/extras/claude/mods/adlc-flightdeck/hooks/model.ts` and `hooks/register.tsx`.
+
+**Why it's surprising:** Nothing errors; a large deck just draws nothing.
+
+**Why it exists:** The engine caps a Client's props (`ClientProps`, `.claude-plugin/types/claude-code/index.d.ts`).
+
+**Don't:** Pass a model-sized list to a Client uncapped; window it hooks-side (100 REQs) — see LESSON-REQ-004-5.
+
+**Related:** [[knowledge/gotchas#^g26|G26]]
+
+## G28 — `capture.mjs` never removes a golden whose cell was renamed ^g28
+
+| Field | Value |
+|---|---|
+| Discovered | 2026-12-28 |
+| REQ | REQ-005 |
+| Component | flightdeck tests |
+| Status | confirmed |
+| Severity | careful (check before touching) |
+
+**What:** `CAPTURE=1 node tests/golden/capture.mjs` writes a golden for every cell but never deletes the file of a cell that was renamed or dropped, and a line diff of the JSON trees runs to thousands of lines.
+
+**Where:** `core/extras/claude/mods/adlc-flightdeck/tests/golden/capture.mjs`.
+
+**Why it's surprising:** Stale goldens stay beside the new ones, and the parity test's name check is the only thing that notices.
+
+**Why it exists:** The script writes; it does not own the folder.
+
+**Don't:** Recapture in place to review a layout change. Run `CAPTURE=1` in a copy of the mod under `$TMPDIR`, word-diff the details subtree per page kind, then move retired goldens to `_to_delete/` by hand (G19 lists them).
+
+**Related:** [[knowledge/gotchas#^g19|G19]]

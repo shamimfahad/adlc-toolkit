@@ -79,3 +79,13 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-28] implement-gate-cleared | REQ-005-flightdeck-vertical-pane | 6 tasks, mod 562/562, 71 goldens
 
 ## [2026-12-29] verify-gate-cleared | REQ-005-flightdeck-vertical-pane | findings: C0/M1/m2 (4 review rounds, 16 fixed)
+
+## [2026-12-29] lesson | L-REQ-005-1 — a Client's local state is keyed by identity and never set during a draw
+## [2026-12-29] lesson | L-REQ-005-2 — a form the layout stops drawing is deleted whole, with its state and docs
+## [2026-12-29] lesson | L-REQ-005-3 — a fault-flag fallback is a pure function with a table test
+## [2026-12-29] lesson | L-REQ-005-4 — narrowing the page is checked against what the goldens stop drawing
+## [2026-12-29] gotcha | G26 — a mod Client in the test kit: drawn only by the mod, posts unseen by tests
+## [2026-12-29] gotcha | G27 — Client props past 100,000 characters drop the whole band
+## [2026-12-29] gotcha | G28 — capture.mjs never removes a golden whose cell was renamed
+
+## [2026-12-29] req-shipped | REQ-005-flightdeck-vertical-pane | the flightdeck cockpit in three columns — REQs, phases, details (mod 0.13.0)

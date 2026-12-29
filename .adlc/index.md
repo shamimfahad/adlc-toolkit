@@ -13,7 +13,7 @@ A table of contents for the vault, built from the files themselves. Each row lin
 |---|---|---|---|---|---|
 | REQ-003 | [[specs/2026-11/sf/REQ-003-a2ui-contract|A2UI contract: lock the catalog, add `adlc.mjs ui`]] | ready-to-merge | /proceed | — | `specs/2026-11/sf/REQ-003-a2ui-contract.md` |
 | REQ-004 | [[specs/2026-12/sf/REQ-004-a2ui-renderer|flightdeck draws through the A2UI catalog (mod 0.12.0)]] | ready-to-merge | /proceed | — | `specs/2026-12/sf/REQ-004-a2ui-renderer.md` |
-| REQ-005 | [[specs/2026-12/sf/REQ-005-flightdeck-vertical-pane|flightdeck vertical pane]] | in flight — phase 2 (cleared) | — | — | `specs/2026-12/sf/REQ-005-flightdeck-vertical-pane/` |
+| REQ-005 | [[specs/2026-12/sf/REQ-005-flightdeck-vertical-pane|The flightdeck cockpit in three columns]] | shipped | /proceed (escalated from /task at its plan gate) | 2026-12-29 | `specs/2026-12/sf/REQ-005-flightdeck-vertical-pane.md` |
 | BUG-001 | [[bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs|The flightdeck can't see a REQ whose folder lives only in its worktree]] | shipped | /bugfix | 2026-12-27 | `bugs/2026-12/sf/BUG-001-flightdeck-worktree-reqs.md` |
 
 ## ADRs
