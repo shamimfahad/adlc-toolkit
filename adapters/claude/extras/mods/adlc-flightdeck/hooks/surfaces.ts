@@ -6,13 +6,14 @@
 // One surface, two forms, by the band's height:
 //   band          Band › StatusLine (✈ REQ · phase · status · n in flight · n at gate) + ContextMeter (the ring);
 //                 the Band adapter draws `resume` and ⤢ from the bound data.
-//   open, max     Band › ReqStrip (✈, the chips, `+n more`) + ContextMeter (+ PhaseStrip tabs); the Band adapter
-//                 draws history · settings · ⤢/⤡ · × and the rule from the bound data (history, settings, the REQ list).
+//   open, max     On a fixed tab (history, settings, the REQ list): Band › ReqStrip (✈, the chips, `+n more`) +
+//                 ContextMeter; the Band adapter draws history · settings · ⤢/⤡ · × and the rule from the bound data.
 //                 The wide pane (REQ-005) takes the `controls` form: Band › ContextMeter only, the adapter drawing
 //                 ✈, `‹ REQ ›`, `‹ phase ›` and the right-hand controls, with no chips and no rule. The stacked pane
 //                 (TASK-007) takes the `list` form: that controls row, then PhaseStrip's list (a rule, a row per phase).
 import type { FlightBandState, FlightBlocked, FlightGit, FlightHeight, FlightOption, FlightStripEntry, FlightTab, FlightTouched } from '../types'
 import { ALLOWED, CATALOG_ID, type AsideResult } from './aside'
+import { fitAround } from './fit'
 import {
   baseName, criterionTitle, pathKey, plainMd, rails, summaryGaps, tiersOf, type Consequence, type Finding, type PlanRow, type TaskDoc,
 } from './evidence'
@@ -47,10 +48,10 @@ export type BandRowView = BandCommon & {
   resume: string | null
 }
 
-/** One phase tab: its number, name, glyph state, and its one-line status (empty when not drawn). */
+/** One phase row of the stacked pane's list: its number, name, glyph state, and its result line (empty when not drawn). */
 export type PhaseTab = { n: number; name: string; state: string; status: string }
 
-/** The opened band's head: the chips (or ✈ and the step Buttons), the right-hand controls, and the phase tabs or list. */
+/** The opened band's head: the chips (or ✈ and the step Buttons), the right-hand controls, and the phase list. */
 export type BandHeadView = BandCommon & {
   height: Exclude<FlightHeight, 'band'>
   /** The band's own width less its padding (`W` in cockpit()). */
@@ -61,23 +62,20 @@ export type BandHeadView = BandCommon & {
   reqId: string | null
   tab: FlightTab
   /**
-   * `tabs`: the five tabs; `list` (REQ-005 TASK-007, the stacked pane): the controls row, then the phases as a list
-   * (no chips: cockpit() draws the vertical REQ list between them); null: neither (a fixed tab: chips and a rule);
-   * `controls` (REQ-005, the wide pane): the controls row only — ✈, `‹ REQ ›`, `‹ phase ›`, then history · settings ·
-   * ⤢/⤡ · × — with no chips and no rule: the navigator beside the details lists the REQs and phases (ADV-005).
+   * `list` (REQ-005 TASK-007, the stacked pane): the controls row, then the phases as a list (no chips: cockpit()
+   * draws the vertical REQ list between them); `controls` (REQ-005, the wide pane): the controls row only — ✈,
+   * `‹ REQ ›`, `‹ phase ›`, then history · settings · ⤢/⤡ · × — with no chips and no rule: the navigator beside the
+   * details lists the REQs and phases (ADV-005); null (a fixed tab): the chips and a rule.
    */
-  phaseForm: 'tabs' | 'list' | 'controls' | null
+  phaseForm: 'list' | 'controls' | null
+  /** The phase rows `list` draws (ignored by the other forms). */
   phases: PhaseTab[]
   /** The tab in view (0 on a fixed tab). */
   current: number
-  /** A phase page is open (not a doc, diff or lane opened from it): only then is a tab drawn as selected. */
-  onPage: boolean
-  /** From 110 columns each tab carries its status line. */
-  statusLines: boolean
 }
 
 /** One chip as the ReqStrip adapter draws it. */
-export type Chip = { id: string; text: string; phase: string | null; state: string; cur: boolean; here: boolean }
+export type Chip = { id: string; text: string; phase: string | null; state: string; here: boolean }
 
 const ring = (v: BandCommon) => ({ pct: v.pct, compactAt: v.compactAt, blocked: v.blocked })
 const message = (components: Record<string, unknown>[], dataModel: Record<string, unknown>) => ({
@@ -107,21 +105,6 @@ export function buildBandRow(v: BandRowView) {
 export function buildBandHead(v: BandHeadView) {
   const { narrow, strip: all } = v
   const W = v.width
-  const label = (s: FlightStripEntry) => (narrow ? shortId(s.id) : `${s.id} ${s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}`)
-  const room = W - 2 - (narrow ? 14 : 30) - (v.pct !== null ? RING_W : 0) - (narrow ? 7 : 12) // ✈, the right-hand controls (the ring too), the `+n more ▾` chip
-  const widthOf = (s: FlightStripEntry) => label(s).length + 4
-  const sel = Math.max(0, all.findIndex(s => s.id === v.reqId))
-  let start = 0
-  const fits = (from: number) => { let w = 0, n = 0; for (let i = from; i < all.length; i++) { w += widthOf(all[i] as FlightStripEntry); if (w > room && n > 0) break; n++ } return n }
-  while (start < sel && sel >= start + fits(start)) start++
-  const shown = all.slice(start, start + fits(start))
-  const hidden = all.length - shown.length
-  const onPhases = typeof v.tab === 'number'
-  const chips: Chip[] = shown.map(s => ({
-    id: s.id, text: narrow ? shortId(s.id) : s.id,
-    phase: narrow ? null : s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine',
-    state: chipState(s), cur: onPhases && s.id === v.reqId, here: s.here,
-  }))
   if (v.phaseForm === 'controls' || v.phaseForm === 'list') {
     // REQ-005: no chips in either pane. `controls` is the row alone; `list` (TASK-007, the stacked pane) adds the
     // PhaseStrip's list form under it, and cockpit() puts the vertical REQ list between the two.
@@ -133,21 +116,33 @@ export function buildBandHead(v: BandHeadView) {
     ], {
       height: v.height, width: W, narrow, phaseForm: v.phaseForm,
       nav: { history: v.tab === 'history', settings: v.tab === 'settings' },
-      ...(list ? { phases: v.phases, current: v.current, onPage: v.onPage } : {}),
+      ...(list ? { phases: v.phases, current: v.current } : {}),
       ...ring(v),
     })
   }
-  const components: Record<string, unknown>[] = [
-    { id: 'root', component: 'Band', state: v.state, expandable: true, children: v.phaseForm ? ['strip', 'meter', 'phases'] : ['strip', 'meter'] },
+  // null (history, settings, the REQ list): the chips that fit, then a rule (the mapper's Band draws it). Only a
+  // fixed tab gets here, so no chip is the current one and the adapter draws them all dim.
+  const label = (s: FlightStripEntry) => (narrow ? shortId(s.id) : `${s.id} ${s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine'}`)
+  const room = W - 2 - (narrow ? 14 : 30) - (v.pct !== null ? RING_W : 0) - (narrow ? 7 : 12) // ✈, the right-hand controls (the ring too), the `+n more ▾` chip
+  const widthOf = (s: FlightStripEntry) => label(s).length + 4
+  const sel = Math.max(0, all.findIndex(s => s.id === v.reqId))
+  const win = fitAround(all.map(widthOf), room, sel)
+  const shown = all.slice(win.from, win.to)
+  const hidden = all.length - shown.length
+  const chips: Chip[] = shown.map(s => ({
+    id: s.id, text: narrow ? shortId(s.id) : s.id,
+    phase: narrow ? null : s.here ? (s.ended ? 'ship' : s.phaseName) : 'not on this machine',
+    state: chipState(s), here: s.here,
+  }))
+  return message([
+    { id: 'root', component: 'Band', state: v.state, expandable: true, children: ['strip', 'meter'] },
     { id: 'strip', component: 'ReqStrip', reqs: { '@path': '/chips' }, selected: { '@path': '/selected' }, action: { event: { name: 'req.pick' } } },
     { id: 'meter', component: 'ContextMeter', pct: { '@path': '/pct' }, showCompact: true },
-  ]
-  if (v.phaseForm) components.push({ id: 'phases', component: 'PhaseStrip', phases: { '@path': '/phases' }, current: { '@path': '/current' }, action: { event: { name: 'phase.go' } } })
-  return message(components, {
+  ], {
     height: v.height, width: W, narrow,
     chips, selected: v.reqId ?? '', hidden, more: hidden > 0 || v.tab === 'reqs', reqsOpen: v.tab === 'reqs', empty: all.length === 0,
     nav: { history: v.tab === 'history', settings: v.tab === 'settings' },
-    phaseForm: v.phaseForm, phases: v.phases, current: v.current, onPage: v.onPage, statusLines: v.statusLines,
+    phaseForm: v.phaseForm,
     ...ring(v),
   })
 }
@@ -170,7 +165,7 @@ export { C, DEBRIEF_GUTTER }
  * The gate's options, by position on the open gate's page: a b d e f g i j. Positional, so the same option keeps
  * its key across redraws and two options never share one. It skips every other letter this mod binds or shows in
  * the same view: `c` (compose, on the review page beside the options), `m` (KEYS.mermaid), `h` / `s` (the narrow
- * header's history / settings labels, click-only). The narrow list home's rows carry no key.
+ * header's history / settings labels, click-only). The stacked pane's phase rows carry no key.
  */
 export const OPTION_KEYS = ['a', 'b', 'd', 'e', 'f', 'g', 'i', 'j']
 

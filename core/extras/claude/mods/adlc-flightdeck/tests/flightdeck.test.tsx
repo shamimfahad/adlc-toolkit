@@ -452,7 +452,7 @@ describe('cockpit pane', () => {
     state(on, 'trail', trail)
     state(on, 'settings', settings)
     state(on, 'layout', { height: 'max', narrow: false })
-    state(on, 'view', { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: false }) // home: false — the stacked desktop shows the page
+    state(on, 'view', { req: 'REQ-042', tab: 3, sub: { kind: 'page' }, home: false })
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await mountPane($, surface)
       expect(await ui.find({ type: 'Text', text: /in progress — implement/ })).toBeDefined()
@@ -2444,6 +2444,31 @@ describe('0.11.0 story: mermaid and the vault trail, from scan()', () => {
     const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...bandAt(detailsAt(120), 400) })
     expect(await ui.find({ type: 'Text', text: /^│ Scan1 │$/ })).toBeDefined()
     expect(await ui.find({ type: 'Code' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('mermaid: a draw of history or settings between the page and the scan leaves the page\'s width (CORR-003)', async ($, on) => {
+    const md = storyAt('ship', DEBRIEF.replace('  A --> B', '  Keep1 --> Width1'))
+    const { runs, clock } = scanned(on, {
+      st: { currentPhase: 5, gateState: 'awaiting' }, md, view: null,
+      run: argv => (argv[0] === 'mermaid-ascii' ? ok('┌───────┐\n│ Keep1 │\n└───────┘\n') : no),
+    })
+    let view: object = shipView // what the next draw reads: the ship page, then history, then settings
+    on('state.get', { plugin: 'adlc-flightdeck', key: 'view' } as never, async () => ({ value: { value: view, version: 1 } }) as never)
+    await $.session.start({ cwd: 'D:/repo', surface: 'terminal', isInteractive: true } as never)
+    await clock.settle()
+    const band = bandAt(detailsAt(120), 400)
+    for (const v of [shipView, { ...shipView, tab: 'history' }, { ...shipView, tab: 'settings' }]) {
+      view = v
+      await (await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...band })).unmount()
+    }
+    await clock.advance(16_000)
+    await clock.settle()
+    const widths = runs.filter(r => r[0] === 'mermaid-ascii').map(r => r[2])
+    expect(widths).toEqual([WIDTH]) // drawn at the page's width, never the full-width history or settings draw's
+    view = shipView
+    const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...band })
+    expect(await ui.find({ type: 'Text', text: /^│ Keep1 │$/ })).toBeDefined() // back on the page: the drawing, not the source
     await ui.unmount()
   })
 

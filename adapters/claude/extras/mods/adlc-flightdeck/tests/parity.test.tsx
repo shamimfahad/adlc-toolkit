@@ -7,7 +7,7 @@
 // capturing them again with `CAPTURE=1 node tests/golden/capture.mjs`, on a machine that can run the suite. A second one:
 // REQ-005's vertical pane (controls row, navigator Client and details at 120/100/84; REQ list, phases and details stacked
 // at 80 and on the desktop) changes every REQ, BUG, /task and fold cell; the band cells stay as they were. The list is in
-// that REQ's verify-output.md, `## goldens recaptured (REQ-005)`. The ship markers below keep
+// that REQ's record, .adlc/specs/2026-12/sf/REQ-005-flightdeck-vertical-pane.md (gotcha G19). The ship markers below keep
 // `merged`, as an older toolkit wrote them: the options drawn are the marker's. `drawn()` carries no handlers, so
 // presses are proven by press tests, not here.
 //

@@ -9,12 +9,16 @@
 // here: it hands the focus back to the band.
 import type { ClientKeyEvent, ClientModule, ClientPointerEvent } from 'claude-code'
 
+import { fitAround } from './fit'
 import { clip, wrapTo, type FlightNav, type NavPost } from './model'
 import { C } from './theme'
 
 type Col = 'reqs' | 'phases'
-/** The local highlight, and the selection (`req|tab`) it was set under: a new selection from props resets it. */
-type NavState = { col: Col; i: number; at: string }
+/**
+ * The local highlight, and the selection (`req|tab`) it was set under: a new selection from props resets it. Kept by
+ * identity (a REQ id, a phase n), never a row number, so a list that reorders keeps the same REQ lit (CORR-001).
+ */
+export type NavState = { col: Col; id: string | number; at: string }
 /** One drawn part of a line: its text and look. */
 export type NavPart = { t: string; color?: string; bold?: boolean; underline?: boolean; dim?: boolean }
 /** One row of a column, as drawn: its parts (never wider than the column), and what a click on it opens. */
@@ -30,6 +34,70 @@ const selKey = (p: FlightNav) => `${p.sel.req ?? ''}|${p.sel.tab}`
 const selIndex = (p: FlightNav, col: Col) =>
   Math.max(0, col === 'reqs' ? p.reqs.findIndex(r => r.id === p.sel.req) : p.phases.findIndex(x => x.n === p.sel.tab))
 const countOf = (p: FlightNav, col: Col) => (col === 'reqs' ? p.reqs.length : p.phases.length)
+/** The identity of the selection's row in a column: the REQ shown, or the tab in view. */
+const selId = (p: FlightNav, col: Col): string | number => (col === 'reqs' ? (p.sel.req ?? '') : p.sel.tab)
+/** The identity of row `i` of a column. */
+const idAt = (p: FlightNav, col: Col, i: number): string | number => (col === 'reqs' ? (p.reqs[i]?.id ?? '') : (p.phases[i]?.n ?? 0))
+
+/** What opening row `i` of a column posts: a `pick` of a REQ on this machine, a `tab` 1..5; else nothing. */
+export function openOf(p: FlightNav, col: Col, i: number): NavPost | undefined {
+  if (col === 'reqs') { const r = p.reqs[i]; return r?.here ? { kind: 'pick', req: r.id } : undefined }
+  const x = p.phases[i]
+  return x && x.n >= 1 && x.n <= 5 ? { kind: 'tab', tab: x.n as 1 | 2 | 3 | 4 | 5 } : undefined
+}
+
+/**
+ * The highlight for this draw: the last one set while the selection it was set under still holds, else the
+ * selection's row (in the column last used). `prev` is what the previous draw or key left, so a selection that moves
+ * away and back (‹ then ›) does not revive an old highlight (CORR-001).
+ */
+export function navResolve(p: FlightNav, prev: NavState | undefined): NavState {
+  const at = selKey(p)
+  if (prev && prev.at === at) return prev
+  const col = prev?.col ?? p.col
+  return { col, id: selId(p, col), at }
+}
+
+/** The row the highlight is on now: its id looked up in this draw's list, the selection's row when it has gone. */
+export function navIndex(p: FlightNav, s: NavState): { col: Col; i: number } {
+  const found = s.col === 'reqs' ? p.reqs.findIndex(r => r.id === s.id) : p.phases.findIndex(x => x.n === s.id)
+  const i = found >= 0 ? found : selIndex(p, s.col)
+  return { col: s.col, i: Math.min(Math.max(0, i), Math.max(0, countOf(p, s.col) - 1)) }
+}
+
+/**
+ * The key and pointer handlers of one draw. `cur` is the highlight as the last key left it, written before
+ * `setState`, so a second key in the same frame (↓ then return) acts on the first one's result, not the last draw's
+ * (CORR-002). `setState` is the caller's: it schedules the redraw and keeps `cur` for the next draw.
+ */
+export function navInput(p: FlightNav, start: NavState, act: { setState: (s: NavState) => void; post: (o: NavPost) => void }) {
+  let cur = start
+  const set = (s: NavState) => { cur = s; act.setState(s) }
+  const post = (o: NavPost | undefined) => { if (o) act.post(o) }
+  const to = (c: Col) => set({ col: c, id: c === cur.col ? cur.id : selId(p, c), at: cur.at })
+  return {
+    key(k: ClientKeyEvent) {
+      if (k.ctrl || k.meta) return
+      const hl = navIndex(p, cur)
+      if (k.key === 'up' || k.key === 'down') {
+        const n = countOf(p, hl.col)
+        if (n === 0) return
+        set({ col: hl.col, id: idAt(p, hl.col, Math.min(n - 1, Math.max(0, hl.i + (k.key === 'up' ? -1 : 1)))), at: cur.at })
+      } else if (k.key === 'left') to('reqs')
+      else if (k.key === 'right') to('phases')
+      else if (k.key === 'tab') to(hl.col === 'reqs' ? 'phases' : 'reqs')
+      else if (k.key === 'return') post(openOf(p, hl.col, hl.i))
+    },
+    pointer(e: ClientPointerEvent, drawn: NavDrawn) {
+      if (e.type !== 'down' || (e.button !== undefined && e.button !== 'left')) return
+      const hit = navHit(p, drawn, e.x, e.y)
+      if (!hit?.line.open) return
+      const o = hit.line.open
+      set({ col: hit.col, id: o.kind === 'pick' ? o.req : o.tab, at: cur.at })
+      post(o)
+    },
+  }
+}
 
 /** Props as plain data, every list and width checked: a malformed field draws as empty, never throws. */
 export function navProps(raw: unknown): FlightNav {
@@ -64,7 +132,7 @@ export function navLines(p: FlightNav, hl: { col: Col; i: number }, cursor: bool
   const blocks: NavLine[][] = p.reqs.map((r, i) => {
     const cur = r.id === p.sel.req
     const lit = cursor && hl.col === 'reqs' && hl.i === i
-    const open: NavPost | undefined = r.here ? { kind: 'pick', req: r.id } : undefined
+    const open = openOf(p, 'reqs', i)
     const ids = wrapTo(r.id, rw - 2)
     const last = ids[ids.length - 1] ?? ''
     const glyphOwnLine = last.length + 2 > rw - 2
@@ -86,12 +154,8 @@ export function navLines(p: FlightNav, hl: { col: Col; i: number }, cursor: bool
   if (blocks.length === 0) reqs.push(faint('nothing in flight'))
   else {
     // The window: as many whole REQs as fit `rows` (less the head, `+n more` and history), the highlighted one among them.
-    const room = Math.max(1, p.rows - 3)
-    const fits = (from: number) => { let h = 0, n = 0; for (let i = from; i < blocks.length; i++) { h += blocks[i]!.length; if (h > room && n > 0) break; n++ } return n }
-    const want = hl.col === 'reqs' ? hl.i : selIndex(p, 'reqs')
-    let start = 0
-    while (start < want && want >= start + fits(start)) start++
-    const shown = blocks.slice(start, start + fits(start))
+    const win = fitAround(blocks.map(b => b.length), Math.max(1, p.rows - 3), hl.col === 'reqs' ? hl.i : selIndex(p, 'reqs'))
+    const shown = blocks.slice(win.from, win.to)
     for (const b of shown) reqs.push(...b)
     const hidden = Math.max(p.total, blocks.length) - shown.length // the REQs left out of the props count too
     if (hidden > 0) reqs.push(faint(`+${hidden} more`))
@@ -103,7 +167,7 @@ export function navLines(p: FlightNav, hl: { col: Col; i: number }, cursor: bool
   p.phases.forEach((x, i) => {
     const cur = x.n === p.sel.tab
     const lit = cursor && hl.col === 'phases' && hl.i === i
-    const open: NavPost | undefined = x.n >= 1 && x.n <= 5 ? { kind: 'tab', tab: x.n as 1 | 2 | 3 | 4 | 5 } : undefined
+    const open = openOf(p, 'phases', i)
     const name = wrapTo(`${x.n} ${x.name}`, pw - 4)
     name.forEach((t, j) => phases.push({
       parts: [
@@ -129,45 +193,25 @@ export function navHit(p: FlightNav, d: NavDrawn, x: number, y: number): { col: 
   return line ? { col, line } : null
 }
 
+/** Per instance (the engine hands each draw the same `surface`): the highlight the last draw or key left. */
+const seen = new WeakMap<object, NavState>()
+
 const Navigator: ClientModule<FlightNav, NavState> = (raw, surface) => {
   const { Box, Text } = surface.elements
   const p = navProps(raw)
-  const at = selKey(p)
-  const st = surface.state
-  // The highlight: the local one while the selection it was set under still holds, else the selection's row.
-  const live = st && st.at === at ? st : null
-  const col: Col = live?.col ?? st?.col ?? p.col
-  const hl = { col, i: Math.min(Math.max(0, live ? live.i : selIndex(p, col)), Math.max(0, countOf(p, col) - 1)) }
-  const drawn = navLines(p, hl, st !== undefined)
+  // The highlight: what the last draw or key left (`seen`, else the engine's state) while its selection still holds,
+  // else the selection's row. Recorded on every draw, never by `setState` here: a draw that sets state loops.
+  const cur = navResolve(p, seen.get(surface) ?? surface.state)
+  seen.set(surface, cur)
+  const drawn = navLines(p, navIndex(p, cur), surface.state !== undefined)
 
-  const post = (o: NavPost | undefined) => { if (o) surface.post(o) }
-  const openAt = (c: Col, i: number): NavPost | undefined => {
-    if (c === 'reqs') { const r = p.reqs[i]; return r?.here ? { kind: 'pick', req: r.id } : undefined }
-    const x = p.phases[i]
-    return x && x.n >= 1 && x.n <= 5 ? { kind: 'tab', tab: x.n as 1 | 2 | 3 | 4 | 5 } : undefined
-  }
-  const to = (c: Col) => surface.setState({ col: c, i: c === hl.col ? hl.i : selIndex(p, c), at })
   // Set on every draw, so the listeners read this draw's props (a later call replaces the earlier one).
-  surface.onKey((k: ClientKeyEvent) => {
-    if (k.ctrl || k.meta) return
-    if (k.key === 'up' || k.key === 'down') {
-      const n = countOf(p, hl.col)
-      if (n === 0) return
-      surface.setState({ col: hl.col, i: Math.min(n - 1, Math.max(0, hl.i + (k.key === 'up' ? -1 : 1))), at })
-    } else if (k.key === 'left') to('reqs')
-    else if (k.key === 'right') to('phases')
-    else if (k.key === 'tab') to(hl.col === 'reqs' ? 'phases' : 'reqs')
-    else if (k.key === 'return') post(openAt(hl.col, hl.i))
+  const input = navInput(p, cur, {
+    setState: s => { seen.set(surface, s); surface.setState(s) },
+    post: o => surface.post(o),
   })
-  surface.onPointer((e: ClientPointerEvent) => {
-    if (e.type !== 'down' || (e.button !== undefined && e.button !== 'left')) return
-    const hit = navHit(p, drawn, e.x, e.y)
-    if (!hit?.line.open) return
-    const o = hit.line.open
-    const i = o.kind === 'pick' ? p.reqs.findIndex(r => r.id === o.req) : p.phases.findIndex(x => x.n === o.tab)
-    surface.setState({ col: hit.col, i: Math.max(0, i), at })
-    post(o)
-  })
+  surface.onKey((k: ClientKeyEvent) => input.key(k))
+  surface.onPointer((e: ClientPointerEvent) => input.pointer(e, drawn))
 
   const lineOf = (l: NavLine) => (
     <Text wrap="truncate-end">{l.parts.map(x => <Text color={x.color} bold={x.bold} underline={x.underline} dimColor={x.dim}>{x.t}</Text>)}</Text>

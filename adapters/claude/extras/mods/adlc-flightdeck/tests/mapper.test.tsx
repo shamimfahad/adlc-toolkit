@@ -32,17 +32,17 @@ describe('builder: the band surface folds cleanly', () => {
   test('the head: the chips that fit, the selected one always among them, then +n', () => {
     const reqs = Array.from({ length: 30 }, (_, i) => buildReq(`REQ-sf-0${10 + i}-x`, { currentPhase: 2 }, false, null, i))
     const strip = stripOf(reqs, [], () => null)
-    const msg = buildBandHead({ ...common, height: 'max', width: 118, narrow: false, strip, reqId: 'REQ-sf-034', tab: 3, phaseForm: 'tabs', phases: [], current: 3, onPage: true, statusLines: true })
+    const msg = buildBandHead({ ...common, height: 'max', width: 118, narrow: false, strip, reqId: 'REQ-sf-034', tab: 'reqs', phaseForm: null, phases: [], current: 0 })
     const s = apply(emptyState(), msg).state.get(BAND_SURFACE)
-    const chips = s?.data.chips as { id: string; cur: boolean }[]
+    const chips = s?.data.chips as { id: string }[]
     expect(chips.length).toBeLessThan(30)
-    expect(chips.filter(c => c.cur).map(c => c.id)).toEqual(['REQ-sf-034'])
+    expect(chips.map(c => c.id)).toContain('REQ-sf-034')
     expect(s?.data.hidden).toBe(30 - chips.length)
-    expect([...(s?.components.values() ?? [])].map(c => c.component)).toEqual(['Band', 'ReqStrip', 'ContextMeter', 'PhaseStrip'])
+    expect([...(s?.components.values() ?? [])].map(c => c.component)).toEqual(['Band', 'ReqStrip', 'ContextMeter'])
   })
 
-  test('a fixed tab or a narrow phase page has no PhaseStrip', () => {
-    const msg = buildBandHead({ ...common, height: 'open', width: 78, narrow: true, strip: [], reqId: null, tab: 'history', phaseForm: null, phases: [], current: 0, onPage: true, statusLines: false })
+  test('a fixed tab has no PhaseStrip', () => {
+    const msg = buildBandHead({ ...common, height: 'open', width: 78, narrow: true, strip: [], reqId: null, tab: 'history', phaseForm: null, phases: [], current: 0 })
     const s = apply(emptyState(), msg).state.get(BAND_SURFACE)
     expect(s?.components.get('root')?.children).toEqual(['strip', 'meter'])
     expect(s?.data.empty).toBe(true)
@@ -280,29 +280,7 @@ describe('ReqStrip adapter: the chips', () => {
   })
 })
 
-describe('PhaseStrip adapter: the tabs, and the stacked pane\'s list', () => {
-  test('the tabs form draws each tab and presses `go` (the cockpit no longer draws it: REQ-005\'s wide pane has the navigator)', () => {
-    const phases = [1, 2, 3, 4, 5].map(n => ({ n, name: `p${n}`, state: n < 3 ? 'done' : n === 3 ? 'gate' : 'todo', status: '' }))
-    const msg = buildBandHead({ ...common, height: 'max', width: 100, narrow: false, strip: [], reqId: 'REQ-042', tab: 3, phaseForm: 'tabs', phases, current: 3, onPage: true, statusLines: false })
-    const gone: number[] = []
-    const m = mapSurface(apply(emptyState(), msg).state.get(BAND_SURFACE), { Box: 'Box', Text: 'Text', Button: 'Button' } as never, { go: n => gone.push(n) })
-    type El = { type?: unknown; key?: unknown; props?: Record<string, unknown>; children?: unknown }
-    const buttons: El[] = []
-    const walk = (n: unknown) => {
-      if (Array.isArray(n)) { n.forEach(walk); return }
-      if (!n || typeof n !== 'object') return
-      const x = n as El
-      if (x.type === 'Button') buttons.push(x)
-      for (const k of [x.children, x.props?.children]) if (k !== undefined) walk(k)
-    }
-    walk(m.nodes)
-    const tabs = buttons.filter(b => /^tab-\d$/.test(String(b.key ?? b.props?.key)))
-    expect(tabs.map(b => String(b.key ?? b.props?.key))).toEqual(['tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
-    for (const b of tabs) (b as { onPress: () => void }).onPress() // a drawn Button keeps its handler beside its props
-    expect(gone).toEqual([1, 2, 3, 4, 5])
-    expect(tabs.map(b => b.props?.dimColor)).toEqual([true, true, false, true, true]) // the tab in view
-  })
-
+describe('PhaseStrip adapter: the stacked pane\'s list, and the header tabs', () => {
   test('history and settings open their tab; pressed again, back to the phases', async ($, on) => {
     world(on, { layout: { height: 'max' } })
     const ui = await $.ui.mount(at(120))
@@ -326,7 +304,7 @@ describe('PhaseStrip adapter: the tabs, and the stacked pane\'s list', () => {
     const W = 40
     const long = 'gate: 7/7 tasks landed · 2 findings · 3 rounds · viewed 4/9 · waiting 2h 14m since the last reply'
     const phases = [{ n: 1, name: 'spec', state: 'done', status: 'cleared' }, { n: 3, name: 'implement', state: 'gate', status: long }, { n: 4, name: 'review', state: 'todo', status: '' }]
-    const msg = buildBandHead({ ...common, height: 'max', width: W, narrow: true, strip: [], reqId: 'REQ-042', tab: 3, phaseForm: 'list', phases, current: 3, onPage: false, statusLines: false })
+    const msg = buildBandHead({ ...common, height: 'max', width: W, narrow: true, strip: [], reqId: 'REQ-042', tab: 3, phaseForm: 'list', phases, current: 3 })
     const els = { Box: 'Box', Text: 'Text', Button: 'Button' } as never
     const m = mapSurface(apply(emptyState(), msg).state.get(BAND_SURFACE), els, {})
     type El = { type?: unknown; props?: Record<string, unknown>; children?: unknown }

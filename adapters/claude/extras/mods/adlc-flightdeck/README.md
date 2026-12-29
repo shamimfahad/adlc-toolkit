@@ -120,7 +120,8 @@ IN FLIGHT · 3          PHASES                    GATE ● awaiting — review �
   findings grid            approve · 2 rounds
   REQ-sf-035 ○           3 implement ✓
 history · 12           ▸ 4 review ●
-                           15 findings · 7 need…
+                           15 findings · 7 need
+                           your decision
                          5 ship ○
                          click: ↑↓ ←→ ⏎
 ```
@@ -491,7 +492,7 @@ renderer has to follow the same conventions:
 | Component | Also draws |
 |---|---|
 | `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the top row with `history · settings · ⤢/⤡ · ×`: on a phase, the controls (`✈ ‹ REQ › ‹ phase ›`, no chips) and, when stacked, the `PhaseStrip` list under it; on history, settings and the REQ list, the `ReqStrip` chips as its left half and a rule under it (0.13.0) |
-| `PhaseStrip` | the stacked cockpit's phase list, each result wrapped under its row; its wide tab form is no longer drawn by the cockpit (0.13.0) |
+| `PhaseStrip` | the stacked cockpit's phase list, each result wrapped under its row (0.13.0) |
 | `GateCard` | the GATE line (from `/v/root`: glyph, tone, text), SO FAR, the story and blocks in page order, Claude's note, the rule, then the sent line or the card: summary, stacked options, the recommended option's consequence, the standard-options note, the `[⟳ compact first]` row |
 | `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt (its head, then the address) instead of sending |
 | `FindingsGrid` | the compose row: `send “…”` and `edit first` |
@@ -630,6 +631,7 @@ adlc-flightdeck/
   hooks/a2ui.ts        pure processor: apply(state, message) folds A2UI messages into surfaces
   hooks/mapper.tsx     one adapter per catalog component: surfaces to engine elements, closures from ctx
   hooks/navigator.tsx  the three-column cockpit's REQ and phase lists: a Client region (arrow keys after a click), posts only
+  hooks/fit.ts         pure, no imports: fitAround, the "as many as fit round the chosen one" window (chips, navigator REQs)
   hooks/aside.ts       pure, no imports: the checks on Claude's note (a copy of adlc-ui.mjs's rules)
   hooks/theme.ts       no imports: the palette and the story's gutter, shared by the builder and the mapper
   types/index.d.ts     the $.state contract

@@ -58,7 +58,7 @@ export type FlightSince = Record<string, { phase: string; at: number }>
 /** A phase number, or one of the fixed views: history, settings, and the in-flight list `+n more` opens. */
 export type FlightTab = 1 | 2 | 3 | 4 | 5 | 'history' | 'settings' | 'reqs'
 
-/** What the phase page is showing below the tab row: the page, or one thing opened from it. */
+/** What the phase page is showing: the page, or one thing opened from it. */
 export type FlightSub =
   | { kind: 'page' }
   | { kind: 'doc'; path: string; title: string }
@@ -73,8 +73,7 @@ export type FlightView = {
   req: string | null
   tab: FlightTab
   sub: FlightSub
-  /** Narrow mode: the list home (one row per phase) is showing instead of a phase page. Ignored when wide; absent on a view 0.5.0 stored. */
-  home?: boolean
+  // 0.13.0: no `home` — the list home is gone (REQ-005). A view an older version stored may still carry it; nothing reads it.
   /** History: the row whose first or last state is unfolded. */
   hist?: { id: string; which: 'first' | 'last' } | null
   /**
@@ -104,7 +103,7 @@ export type FlightSettings = {
   openOnStart: boolean
   band: boolean
   cards: boolean
-  /** Body columns below which the cockpit turns narrow: chips shrink and the tab row becomes the list home. */
+  /** Band columns below which the cockpit stacks (REQ list, phases, details) and ids shrink. */
   narrowAt: number
   /** The REQ strip and the band's counts take every unshipped REQ, not only the in-flight ones. */
   showAll: boolean

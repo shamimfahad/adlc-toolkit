@@ -956,6 +956,18 @@ export function paneWidths(bodyColumns: number, narrowAt: number): PaneWidths {
   return { W, rw, pw, dw, fits: bodyColumns >= (narrowAt || 84) && dw >= DETAILS_MIN }
 }
 
+/** What cockpit() decides the pane from: the band's width and setting, the surface, a navigator fault, a Client element. */
+export type PaneInputs = { bodyColumns: number; narrowAt: number; surface: string; navFailed: boolean; hasClient: boolean }
+/**
+ * REQ-005: `wide` (the navigator Client beside the details) only when the columns fit (paneWidths), on the terminal
+ * (a desktop's posts are not proven live, ADV-006), with a Client element to draw, and until the navigator has
+ * faulted this session; else `stacked`, so a REQ and a phase can always be chosen.
+ */
+export function paneLayout(p: PaneInputs): 'wide' | 'stacked' {
+  const { fits } = paneWidths(p.bodyColumns, p.narrowAt)
+  return fits && p.surface === 'terminal' && !p.navFailed && p.hasClient ? 'wide' : 'stacked'
+}
+
 /** One REQ row of the navigator: its id, glyph and colour, title, and whether it can be opened here. */
 export type NavReq = { id: string; glyph: string; color: string; title: string; here: boolean }
 /** One phase row: number, name, glyph and colour, and its result (phaseLine), wrapped under it. */

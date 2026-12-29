@@ -2,8 +2,9 @@ import type { ElementTable, On } from 'claude-code'
 import { describe, expect, test, type TestBody } from 'claude-code/testing'
 
 import type { FlightDeck, FlightItem } from '../types'
-import { buildReq, navFault, navPost, paneWidths, windowOf, type FlightNav } from '../hooks/model'
-import { navHit, navLines, navProps, type NavLine } from '../hooks/navigator'
+import { buildReq, navFault, navPost, paneLayout, paneWidths, windowOf, type FlightNav } from '../hooks/model'
+import { fitAround } from '../hooks/fit'
+import { navHit, navIndex, navInput, navLines, navProps, navResolve, openOf, type NavLine, type NavState } from '../hooks/navigator'
 import { parseMarker, inFlight, stripOf } from '../hooks/vault'
 
 // The pane's navigator (REQ-005, ADR-006), under the mod test kit.
@@ -64,6 +65,21 @@ describe('navigator: widths and posts (model.ts)', () => {
     expect(paneWidths(83, 84).fits).toBe(false) // below narrowAt
     expect(paneWidths(78, 72)).toMatchObject({ dw: 36, fits: true }) // the floor itself fits
     expect(paneWidths(77, 72)).toMatchObject({ dw: 35, fits: false }) // under 36 wide: stacked
+  })
+
+  test('paneLayout: wide only when the columns fit, on the terminal, with a Client, and the navigator never faulted', () => {
+    const base = { bodyColumns: 120, narrowAt: 84, surface: 'terminal', navFailed: false, hasClient: true }
+    expect(paneLayout(base)).toBe('wide')
+    for (const [why, change] of [
+      ['below narrowAt', { bodyColumns: 83 }],
+      ['narrowAt raised past the band', { narrowAt: 130 }],
+      ['the details under DETAILS_MIN', { bodyColumns: 77, narrowAt: 72 }],
+      ['on the desktop', { surface: 'desktop' }],
+      ['on the phone', { surface: 'mobile' }],
+      ['the navigator faulted', { navFailed: true }],
+      ['no Client element', { hasClient: false }],
+    ] as const) expect([why, paneLayout({ ...base, ...change })]).toEqual([why, 'stacked'])
+    expect(paneLayout({ ...base, bodyColumns: 78, narrowAt: 72 })).toBe('wide') // the floor itself fits
   })
 
   test('a post is taken only from the nav Client of this module, a REQ on the deck or a tab 1..5, nothing extra', () => {
@@ -153,6 +169,63 @@ describe('navigator: the two columns as drawn (navigator.tsx)', () => {
     expect(navHit(NAV, d, 38, res)?.col).toBe('phases') // its last column (rw 18, the gap, pw 20)
     expect(navHit(NAV, d, 39, res)).toBe(null) // past it: the details
     expect(navHit(NAV, d, 3, 99)).toBe(null)
+  })
+})
+
+describe('navigator: the highlight is a REQ or a phase, not a row (CORR-001, CORR-002)', () => {
+  const AT = 'REQ-sf-034|3'
+  test('the list reorders under the same selection: the highlight stays on the REQ, not the row', () => {
+    const lit: NavState = { col: 'reqs', id: 'REQ-sf-035', at: AT } // ↓ from REQ-sf-034: row 1
+    expect(navIndex(NAV, navResolve(NAV, lit))).toEqual({ col: 'reqs', i: 1 })
+    const moved = { ...NAV, reqs: [NAV.reqs[1]!, NAV.reqs[0]!, NAV.reqs[2]!] } // REQ-sf-035 now first
+    expect(navIndex(moved, navResolve(moved, lit))).toEqual({ col: 'reqs', i: 0 })
+    const drawn = navLines(moved, navIndex(moved, navResolve(moved, lit)), true).reqs
+    expect(drawn.find(l => l.parts.some(x => x.underline))?.parts[1]?.t).toBe('REQ-sf-035')
+    // The REQ gone from the list: back on the selection's row.
+    const gone = { ...NAV, reqs: [NAV.reqs[0]!, NAV.reqs[2]!] }
+    expect(navIndex(gone, navResolve(gone, lit))).toEqual({ col: 'reqs', i: 0 })
+    // A phase by its n.
+    expect(navIndex(NAV, { col: 'phases', id: 5, at: AT })).toEqual({ col: 'phases', i: 4 })
+  })
+
+  test('a new selection resets it; the old selection again does not revive it', () => {
+    const lit: NavState = { col: 'reqs', id: 'REQ-sf-035', at: AT }
+    const away = navResolve({ ...NAV, sel: { req: 'REQ-sf-034', tab: 4 } }, lit)
+    expect(away).toEqual({ col: 'reqs', id: 'REQ-sf-034', at: 'REQ-sf-034|4' })
+    expect(navResolve(NAV, away)).toEqual({ col: 'reqs', id: 'REQ-sf-034', at: AT })
+  })
+
+  test('two keys before a redraw: ↓ then return opens the row ↓ reached; ↓↓ moves two rows', () => {
+    const posts: unknown[] = []
+    const states: NavState[] = []
+    const start = navResolve(NAV, undefined)
+    const input = navInput(NAV, start, { setState: s => { states.push(s) }, post: o => { posts.push(o) } })
+    input.key({ key: 'down' } as never)
+    input.key({ key: 'return' } as never) // same draw, no redraw between
+    expect(posts).toEqual([{ kind: 'pick', req: 'REQ-sf-035' }])
+    const twice = navInput(NAV, start, { setState: s => { states.push(s) }, post: o => { posts.push(o) } })
+    twice.key({ key: 'down' } as never)
+    twice.key({ key: 'down' } as never)
+    expect(states.at(-1)).toEqual({ col: 'reqs', id: 'REQ-sf-036', at: AT })
+    twice.key({ key: 'right' } as never) // a column switch, then a move, in the same frame
+    twice.key({ key: 'up' } as never)
+    expect(states.at(-1)).toEqual({ col: 'phases', id: 2, at: AT })
+  })
+
+  test('one post per row: what a click and return open is the same', () => {
+    const d = navLines(NAV, { col: 'reqs', i: 0 }, false)
+    expect(openOf(NAV, 'reqs', 0)).toEqual({ kind: 'pick', req: 'REQ-sf-034' })
+    expect(openOf(NAV, 'reqs', 2)).toBeUndefined() // not on this machine
+    expect(openOf(NAV, 'phases', 2)).toEqual({ kind: 'tab', tab: 3 })
+    expect(d.reqs[1]!.open).toEqual(openOf(NAV, 'reqs', 0))
+  })
+
+  test('the shared window: as many as fit, the chosen one among them, the first always taken', () => {
+    expect(fitAround([3, 3, 3, 3], 7, 0)).toEqual({ from: 0, to: 2 })
+    expect(fitAround([3, 3, 3, 3], 7, 3)).toEqual({ from: 2, to: 4 })
+    expect(fitAround([3, 3, 3], 6, 0)).toEqual({ from: 0, to: 2 }) // filling the room exactly still fits
+    expect(fitAround([9, 1], 4, 0)).toEqual({ from: 0, to: 1 }) // bigger than the room: still shown
+    expect(fitAround([], 4, 0)).toEqual({ from: 0, to: 0 })
   })
 })
 
@@ -268,6 +341,22 @@ describe('navigator: the wide pane through the mod', () => {
     await settle(shows(ui, 'REQ-042', 2))
     expect((await ui.find({ type: 'Text', text: /^REQ-042$/, in: 'nav' }))?.props.underline).toBe(true)
     expect((await ui.find({ type: 'Text', text: /^REQ-077$/, in: 'nav' }))?.props.underline).toBeFalsy()
+    await ui.unmount()
+  })
+
+  test('› then ‹ back to the same REQ and phase: the old highlight does not come back (CORR-001)', async ($, on) => {
+    world(on)
+    const ui = await gateOpen($, 120)
+    await ui.key({ key: 'down', in: 'nav' })
+    expect((await ui.find({ type: 'Text', text: /^REQ-077$/, in: 'nav' }))?.props.underline).toBe(true)
+    await ui.press({ key: 'step-phase-next' })
+    await settle(shows(ui, 'REQ-042', 4))
+    await ui.press({ key: 'step-phase-prev' })
+    await settle(shows(ui, 'REQ-042', 3))
+    expect((await ui.find({ type: 'Text', text: /^REQ-042$/, in: 'nav' }))?.props.underline).toBe(true)
+    expect((await ui.find({ type: 'Text', text: /^REQ-077$/, in: 'nav' }))?.props.underline).toBeFalsy()
+    await ui.key({ key: 'return', in: 'nav' }) // opens the REQ shown: no change
+    expect(await sel(ui)).toEqual({ req: 'REQ-042', tab: 3 })
     await ui.unmount()
   })
 

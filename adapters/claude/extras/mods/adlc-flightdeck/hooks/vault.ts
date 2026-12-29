@@ -472,7 +472,7 @@ export function inFlight(reqs: readonly FlightReq[]): FlightReq[] {
 }
 
 /**
- * One row of the narrow list home: the gate state, the last round's decision and how many
+ * A phase's result line, in the navigator and the stacked list: the gate state, the last round's decision and how many
  * rounds, findings that need a call at review, the viewed count at implement and review,
  * whether an older toolkit's summary ask (ship) was answered, and the wait.
  */

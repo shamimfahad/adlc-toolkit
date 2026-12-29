@@ -294,7 +294,7 @@ export const common = (on: On, tab: number, viewed: unknown = {}, d: FlightDeck 
   state(on, 'viewed', viewed)
   state(on, 'picks', {})
   state(on, 'fuel', { 'REQ-042': { implement: { fresh: 48_000, read: 20_800_000, wrote: 12_000 } } })
-  state(on, 'view', { req: 'REQ-042', tab, sub: { kind: 'page' }, home: false }) // home: false — the stacked pane shows the page, not the list
+  state(on, 'view', { req: 'REQ-042', tab, sub: { kind: 'page' }, home: false })
 }
 
 describe('evidence pages', () => {

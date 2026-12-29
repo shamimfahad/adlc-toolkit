@@ -60,7 +60,7 @@ import { BUDGETS, checkAside, type AsideAtom } from './aside'
 import { C, glyphOf, mapSurface, type MapCtx } from './mapper'
 import {
   COMPACT_TIMEOUT_MS, DEBRIEF_LABELS, ID_SRC, MERMAID_MAX_NODES, STORY_GATES, autoCompactApplies, bandState, bar, buildReq, clip, clock, describeTool, gateNumber,
-  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, NAV_REQS_MAX, NAV_TITLE_MAX, navFault, navPost, nodeCount, paneWidths, windowOf, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
+  idOf, isActive, isGateRound, isLanded, kindOf, markSpans, NAV_REQS_MAX, NAV_TITLE_MAX, navFault, navPost, nodeCount, paneLayout, paneWidths, windowOf, parseDebrief, parseDispatch, parseGateCard, pulse, scanQueue, spinFrame,
   splitFolder, tokens, typicalCost,
   type ArtOf, type Debrief, type DebriefReader, type FlightNav, type PipelineState,
 } from './model'
@@ -80,7 +80,7 @@ const nowA = atom({ plugin: 'adlc-flightdeck', key: 'now' } as const, 0)
 const fuelA = atom({ plugin: 'adlc-flightdeck', key: 'fuel' } as const, {} as FlightFuel)
 const agentsA = atom({ plugin: 'adlc-flightdeck', key: 'agents' } as const, {} as FlightCount)
 const focusA = atom({ plugin: 'adlc-flightdeck', key: 'focus' } as const, null as string | null)
-const viewA = atom({ plugin: 'adlc-flightdeck', key: 'view' } as const, { req: null, tab: 1, sub: { kind: 'page' }, home: true } as FlightView)
+const viewA = atom({ plugin: 'adlc-flightdeck', key: 'view' } as const, { req: null, tab: 1, sub: { kind: 'page' } } as FlightView)
 const itemsA = atom({ plugin: 'adlc-flightdeck', key: 'items' } as const, [] as FlightItem[])
 const trailA = atom({ plugin: 'adlc-flightdeck', key: 'trail' } as const, {} as FlightTrail)
 const DEFAULTS: FlightSettings = { openOnStart: false, band: true, cards: true, narrowAt: 84, showAll: false, history: 'all', editorUri: EDITOR_PRESETS[0]?.value ?? 'vscode://file/{path}:{line}:{col}', compact: 'button', compactAt: 70, autoCompact: 'off' }
@@ -113,15 +113,15 @@ const AUTHORS_LOG = 400 // commits scanned for "last edited by"
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 const MARKER_MAX = 4096
 const NARROW_AT = 84 // default: band body columns below which the pane stacks (REQ list, phases, details) and ids shrink
-const STATUS_AT = 110 // band body columns from which each phase tab carries its one-line status
+const STATUS_AT = 110 // band body columns from which the story is the wide Debrief board (with narrowAt: foldAt)
 const STACK_REQS = 5 // the stacked pane's REQ list: at most this many rows round the one shown, then `+n more`
 const USAGE_EVERY_MS = 5000
 const AGENTS_EVERY_MS = 2000 // how long one `$.agent.list()` answer numbers the lanes
 /**
  * The letter keys the pane binds; change them here, and only here. `Button.hotkey` takes one digit or one lowercase
- * letter and refuses anything else (claude-code types, ButtonProps.hotkey). Nothing steps the tabs or the REQs by
+ * letter and refuses anything else (claude-code types, ButtonProps.hotkey). Nothing steps the phases or the REQs by
  * letter: in the wide pane the navigator Client (hooks/navigator.tsx) takes ↑↓ ←→ tab return once clicked, and
- * Escape hands the focus back to the band (REQ-005, ADR-006); elsewhere tabs and REQs are click (a row, or the
+ * Escape hands the focus back to the band (REQ-005, ADR-006); elsewhere phases and REQs are click (a row, or the
  * controls row's ‹ ›), or Tab / Enter.
  */
 // Keys live only in the page body. The terminal draws a plain Button that has a hotkey as `k: label`, so a header
@@ -864,7 +864,7 @@ async function setHeight($: Dollar, height: FlightHeight) {
   await update($, layoutA, l => (l.height === height ? l : { ...l, height }))
 }
 
-/** Opening from the band lands on the focus REQ's live phase (or the one at a gate). `home` is kept in the view; no pane reads it since REQ-005. */
+/** Opening from the band lands on the focus REQ's live phase (or the one at a gate). */
 async function openOn($: Dollar, height: FlightHeight = 'open') {
   if ((await read($, layoutA)).height === 'band') {
     const focus = await read($, focusA)
@@ -872,7 +872,7 @@ async function openOn($: Dollar, height: FlightHeight = 'open') {
     const deck = await read($, deckA)
     const id = focus && deck.reqs.some(r => r.id === focus) ? focus : strip.find(x => x.here && x.waiting)?.id ?? strip.find(x => x.here && !x.ended)?.id
     const r = deck.reqs.find(x => x.id === id)
-    if (r) await setView($, v => ({ ...v, req: r.id, tab: r.phase as FlightTab, sub: { kind: 'page' }, home: true }))
+    if (r) await setView($, v => ({ ...v, req: r.id, tab: r.phase as FlightTab, sub: { kind: 'page' } }))
     // A gate with a story opens at full height, once per gate round (maxForStory's rule).
     if (r && height === 'open' && r.waiting && r.kind === 'req' && (await read($, layoutA)).autoMax !== gateKey(r) && (await storyGateOf($, r.id)) === r.phase) {
       await update($, layoutA, (l): FlightLayout => ({ ...l, height: 'max', autoMax: gateKey(r) }))
@@ -1093,11 +1093,11 @@ function optionsOf(ask: FlightGateAsk | undefined, decision: string | null, myRe
 
 async function setView($: Dollar, fn: (v: FlightView) => FlightView) { await update($, viewA, fn) }
 /** A phase tab (or a fixed tab) opened on its page. Module scope, the atoms read fresh: a chip, a tab and a navigator post share it (ADV-008). */
-async function goTab($: Dollar, tab: FlightTab, home = false) { await setView($, v => ({ ...v, tab, sub: { kind: 'page' }, home })) }
+async function goTab($: Dollar, tab: FlightTab) { await setView($, v => ({ ...v, tab, sub: { kind: 'page' } })) }
 /** A REQ opened on its live phase. Git is asked from the press (or the post) that opened it, never from the draw. */
 async function pickReqAt($: Dollar, id: string) {
   const r = (await read($, deckA)).reqs.find(x => x.id === id)
-  await setView($, v => ({ ...v, req: id, tab: (r?.phase ?? (typeof v.tab === 'number' ? v.tab : 1)) as FlightTab, sub: { kind: 'page' }, home: true }))
+  await setView($, v => ({ ...v, req: id, tab: (r?.phase ?? (typeof v.tab === 'number' ? v.tab : 1)) as FlightTab, sub: { kind: 'page' } }))
   if (r && !(await read($, gitA))[id]) void refreshGit($, id).catch(() => {}) // first look at it
 }
 async function setSettings($: Dollar, fn: (s: FlightSettings) => FlightSettings) {
@@ -1332,7 +1332,7 @@ export const register: Register = on => {
     if (post?.kind === 'pick') await pickReqAt($, post.req)
     else if (post?.kind === 'tab') await goTab($, post.tab)
     return next(e)
-  })
+  }).catch(($, e, next) => next(e)) // a failed read or write never keeps the message from the hooks after this one
 
   // ---------- spinner: say who the main loop is waiting on ----------
 
@@ -1544,7 +1544,6 @@ export const register: Register = on => {
       req: focus ?? v.req,
       tab: tab ?? (wantsDebrief ? ((storyTab ?? live?.phase ?? 5) as FlightTab) : typeof v.tab === 'number' && focus === v.req ? v.tab : ((live?.phase ?? 5) as FlightTab)),
       sub: { kind: 'page' },
-      home: !phaseTab && !wantsDebrief, // kept in the view; no pane reads it since REQ-005 (the stacked pane has no list home)
       ...(story ? { story } : {}),
     }))
     if (wantsDebrief && (await read($, layoutA)).height !== 'max') await setHeight($, 'max')
@@ -1634,13 +1633,11 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const widths = paneWidths(e.props.bodyColumns, settings.narrowAt || NARROW_AT)
   const W = widths.W
   const narrow = e.props.bodyColumns < (settings.narrowAt || NARROW_AT)
-  const statusLines = !narrow && e.props.bodyColumns >= STATUS_AT
   const isTerminal = e.surface === 'terminal'
   // `narrow` is derived here and never written back: a render only reads (0.8.1; `layout.narrow` is no longer kept).
-  // REQ-005: the wide pane — the navigator Client (REQs, phases) beside the details — when the columns fit, on the
-  // terminal only (a desktop's posts are not proven live, ADV-006), and until the navigator faults. Else it stacks.
+  // REQ-005: the wide pane (the navigator Client beside the details) or the stacked one: paneLayout (model.ts) decides.
   const Client = 'Client' in els ? els.Client : null
-  const wide = widths.fits && isTerminal && !navFailed && !!Client
+  const wide = paneLayout({ bodyColumns: e.props.bodyColumns, narrowAt: settings.narrowAt || NARROW_AT, surface: e.surface, navFailed, hasClient: !!Client }) === 'wide'
 
   // Which REQ the cockpit shows: the one chosen (a chip, history, /flight), else the one at a gate, else the in-flight one.
   const reqId = view.req ?? strip.find(s => s.here && s.waiting)?.id ?? strip.find(s => s.here && !s.ended)?.id ?? focus ?? null
@@ -1656,7 +1653,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const marks = reqId ? viewedAll[reqId] : undefined
   const picks = reqId ? picksAll[reqId] ?? {} : {}
   const root = g?.cwd || norm(st?.workPath ?? '') || parent(deck.vault)
-  const go = (tab: FlightTab, home = false) => void goTab($, tab, home).catch(() => {})
+  const go = (tab: FlightTab) => void goTab($, tab).catch(() => {})
   const sub = (s: FlightSub) => void setView($, v => ({ ...v, sub: s }))
   const back = () => sub({ kind: 'page' })
   const pickReq = (id: string) => void pickReqAt($, id).catch(() => {})
@@ -1720,13 +1717,13 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const flyNow = () => { const id = flyingTarget(strip, focus); if (id) pickReq(id) }
   /** `+n more`: the whole in-flight list, scrolled to the one shown; pressed again, back to its phases. */
   const toggleReqs = () => {
-    if (view.tab === 'reqs') { go((live?.phase ?? 1) as FlightTab, true); return }
+    if (view.tab === 'reqs') { go((live?.phase ?? 1) as FlightTab); return }
     go('reqs')
     if (reqId) scrollTo(`reqs-${reqId}`)
   }
   /** history and settings: open the tab, or back to the REQ's phases when it is already open. */
   const navTo = (t: 'history' | 'settings') => {
-    if (view.tab === t) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab, true); return }
+    if (view.tab === t) { const r = live ?? deck.reqs.find(x => x.id === reqId); go((r?.phase ?? 1) as FlightTab); return }
     go(t)
     if (t === 'history' && reqId) scrollTo(`hist-${reqId}`)
   }
@@ -1741,16 +1738,15 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   /**
    * The cockpit's head, the `band` surface at open and max: `controls` (both panes: ✈ ‹ REQ › ‹ phase ›, the ring,
    * history · settings · ⤢/⤡ · ×, that row alone) and `list` (the same row, then the stacked pane's phase list); null
-   * (history, settings, the REQ list) draws the chips with `+n more` and a rule; `tabs` is no longer drawn by the
-   * cockpit (REQ-005). Built, folded by the processor and drawn by the mapper (REQ-004, ADR-005); its rows go into
-   * the frame one by one.
+   * (history, settings, the REQ list) draws the chips with `+n more` and a rule. Built, folded by the processor and
+   * drawn by the mapper (REQ-004, ADR-005); its rows go into the frame one by one.
    */
-  const head = (phaseForm: 'tabs' | 'list' | 'controls' | null) => mapSurface(apply(emptyState(), buildBandHead({
+  const head = (phaseForm: 'list' | 'controls' | null) => mapSurface(apply(emptyState(), buildBandHead({
     ...band, pct: usagePct, compactAt: settings.compactAt,
     height, width: W, narrow, strip: inFlightAll(), reqId, tab: view.tab,
-    phaseForm, current: tabN, onPage: view.sub.kind === 'page', statusLines,
-    // A status line is worked out only where one is drawn: each stacked-pane phase row, and the tabs from 110 columns.
-    phases: phases.map(p => ({ n: p.n, name: p.name, state: p.state, status: phaseForm === 'list' || (phaseForm === 'tabs' && statusLines) ? statusOf(p.n, p.state) : '' })),
+    phaseForm, current: tabN,
+    // A status line is worked out only where one is drawn: each stacked-pane phase row.
+    phases: phases.map(p => ({ n: p.n, name: p.name, state: p.state, status: phaseForm === 'list' ? statusOf(p.n, p.state) : '' })),
   })).state.get(BAND_SURFACE), els, {
     pressRing: () => void pressRing($, ringReq).catch(() => {}),
     pick: pickReq, fly: flyNow, more: toggleReqs, nav: navTo,
@@ -1965,7 +1961,9 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   /** ≥110 the Debrief board (an 18-column label gutter); below, the DebriefNarrow board (one section unfolded). In the wide pane, by the details column's width. */
   const wideStory = inColumns ? widths.dw >= foldAt : e.props.bodyColumns >= foldAt
   const storyW = wideStory ? DW - DEBRIEF_GUTTER : DW - 2
-  lastStoryW = storyW // scan() draws mermaid at the width this draw used (a module variable, never state)
+  // scan() draws mermaid at the width this draw used (a module variable, never state). Only a phase page sets it:
+  // history, settings and the REQ list are drawn full width, and a scan then would draw at a width no page looks up.
+  if (typeof view.tab === 'number') lastStoryW = storyW
   /** The fence's drawing from scan(), read only: lines, `missing` / `failed`, or undefined while not drawn yet. */
   const artOf: ArtOf = src => mermaidCache.get(`${storyW}:${src}`)
 
@@ -2187,7 +2185,7 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     const stateText = (it: FlightItem) =>
       it.state === 'flying' ? `${it.phaseName}` : it.state === 'gate' ? `at the ${it.phaseName} gate` : it.state === 'merged' ? 'shipped' : it.state === 'cancelled' ? 'aborted' : it.state
     const open = (it: FlightItem) => {
-      void setView($, () => ({ req: it.id, tab: (it.state === 'flying' || it.state === 'gate' ? it.phase : 5) as FlightTab, sub: { kind: 'page' }, home: true }))
+      void setView($, () => ({ req: it.id, tab: (it.state === 'flying' || it.state === 'gate' ? it.phase : 5) as FlightTab, sub: { kind: 'page' } }))
       if (!gitAll[it.id] && deck.reqs.some(r => r.id === it.id)) void refreshGit($, it.id).catch(() => {}) // from the press, not the draw
     }
     const showing = view.hist ?? null
@@ -2344,8 +2342,8 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
     )
   }
   // The stacked pane (REQ-005 TASK-007): below `narrowAt`, when the details would be under DETAILS_MIN wide, off the
-  // terminal, or after the navigator faulted. One layout for all four, top to bottom: the controls row (no chips), the
-  // REQ list, the phases (PhaseStrip's list form, results wrapped), a rule, then the details at the full width. Nothing
+  // terminal, with no `Client` element, or after the navigator faulted. One layout for all five, top to bottom: the
+  // controls row (no chips), the REQ list, the phases (PhaseStrip's list form, results wrapped), a rule, then the details at the full width. Nothing
   // hides another (no list home, no `‹ back`): the pane scrolls.
   const [controlsRow, ...phaseRows] = head('list')
   return frame(controlsRow, stackedReqs(), ...phaseRows, <Text color={C.faint}>{'─'.repeat(W)}</Text>,

@@ -45,7 +45,7 @@ export type MapCtx = {
   size?: () => void
   /** × back to the one row. */
   collapse?: () => void
-  /** PhaseStrip's `phase.go`: a tab, or a list-home row, pressed. */
+  /** PhaseStrip's `phase.go`: a phase row pressed. */
   go?: (n: number) => void
   /** The wide pane's controls row (REQ-005): `‹ REQ ›` / `‹ phase ›`, the previous (-1) or next (1) one. */
   step?: (what: 'req' | 'phase', by: -1 | 1) => void
@@ -110,8 +110,8 @@ const faintOf = (els: Els, s: string) => { const { Text } = els; return <Text co
 /**
  * Band: the bar above the prompt. On the one row it holds the StatusLine (as `band-open`) and the ring, then `resume`
  * when the surface carries a command, then ⤢. Opened, it is the head of the cockpit: the ReqStrip and the right-hand
- * controls on one row, then the PhaseStrip, or a rule when there is none; in the wide pane's `controls` form (REQ-005),
- * ✈ and the step Buttons in place of the chips, and that one row alone; in the stacked pane's `list` form, that row
+ * controls on one row, then a rule; in the wide pane's `controls` form (REQ-005), ✈ and the step Buttons in place of
+ * the chips, and that one row alone; in the stacked pane's `list` form, that row
  * and then the PhaseStrip's list. Returns that head as a list of rows.
  */
 const Band: Adapter = (c, a) => {
@@ -234,13 +234,13 @@ const ReqStrip: Adapter = (c, a) => {
       </Box>
       {chips.map(s => {
         const { g: glyph, c: color } = glyphOf(s.state)
-        const cur = s.cur
+        // Chips draw only on a fixed tab, where none is the current one: every chip is dim.
         return (
           <Box flexDirection="row" flexShrink={0} marginRight={1}>
-            <Button key={`strip-${s.id}`} plain dimColor={!cur} onPress={() => { if (s.here) a.ctx.pick?.(s.id) }}>
-              <Text color={cur ? C.v : undefined} bold={cur}>{s.text}</Text>
+            <Button key={`strip-${s.id}`} plain dimColor onPress={() => { if (s.here) a.ctx.pick?.(s.id) }}>
+              <Text>{s.text}</Text>
               <Text color={color}> {glyph}</Text>
-              {s.phase === null ? null : <Text color={cur ? C.v : undefined}> {s.phase}</Text>}
+              {s.phase === null ? null : <Text> {s.phase}</Text>}
             </Button>
           </Box>
         )
@@ -258,8 +258,8 @@ const ReqStrip: Adapter = (c, a) => {
 }
 
 /**
- * PhaseStrip: the five tabs, each with its status line from 110 columns, then a rule; in the stacked pane's `list`
- * form (REQ-005 TASK-007) a rule, then one row per phase with its status under it. Returns its rows as a list.
+ * PhaseStrip, built only in the stacked pane's `list` form (REQ-005 TASK-007): a rule, then one row per phase with
+ * its result under it. Returns its rows as a list.
  */
 const PhaseStrip: Adapter = (c, a) => {
   const { Box, Text, Button } = a.els
@@ -267,62 +267,30 @@ const PhaseStrip: Adapter = (c, a) => {
   const tabN = num(a.get(c.current)) ?? 0
   const W = num(a.data('width')) ?? 0
   const go = (n: number) => () => a.ctx.go?.(n)
-  if (a.data('phaseForm') === 'list') {
-    const Cel = Cell(a.els)
-    // REQ-005 TASK-004: the result sits under the name, word-wrapped to W − 4 and indented 4, one row per line, so
-    // nothing is cut with `…` and the height is known (wrapTo, as the gate page pre-wraps its rows).
-    return [ruleOf(a.els, W), (
-      <Box flexDirection="column">
-        {phases.map(p => {
-          const { g: glyph, c: color } = glyphOf(p.state)
-          return (
-            <Box flexDirection="column">
-              <Box flexDirection="row">
-                <Cel w={14}>
-                  <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
-                    onPress={go(p.n)}>
-                    <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
-                  </Button>
-                </Cel>
-                <Cel w={2}><Text color={color}>{glyph}</Text></Cel>
-              </Box>
-              {wrapTo(p.status, W - 4).map(l => (
-                <Box paddingLeft={4}><Text color={C.faint} wrap="truncate-end">{l}</Text></Box>
-              ))}
-            </Box>
-          )
-        })}
-      </Box>
-    )]
-  }
-  const cellW = Math.floor(W / 5)
-  const onPage = a.data('onPage') === true
-  return [(
+  const Cel = Cell(a.els)
+  // REQ-005 TASK-004: the result sits under the name, word-wrapped to W − 4 and indented 4, one row per line, so
+  // nothing is cut with `…` and the height is known (wrapTo, as the gate page pre-wraps its rows).
+  return [ruleOf(a.els, W), (
     <Box flexDirection="column">
-      <Box flexDirection="row">
-        {phases.map(p => {
-          const { g: glyph, c: color } = glyphOf(p.state)
-          const sel = p.n === tabN && onPage
-          return (
-            <Box width={cellW} flexShrink={0} paddingRight={2}>
-              <Button key={`tab-${p.n}`} plain dimColor={!sel} onPress={go(p.n)}>
-                <Text color={sel ? C.v : undefined} underline={sel}>{p.n} {p.name}</Text>
-                <Text color={color}> {glyph}</Text>
-              </Button>
+      {phases.map(p => {
+        const { g: glyph, c: color } = glyphOf(p.state)
+        return (
+          <Box flexDirection="column">
+            <Box flexDirection="row">
+              <Cel w={14}>
+                <Button key={`home-${p.n}`} plain dimColor={p.n !== tabN} {...(p.state === 'gate' ? { autoFocus: true as const } : {})}
+                  onPress={go(p.n)}>
+                  <Text color={p.n === tabN ? C.v : undefined}>{p.n} {p.name}</Text>
+                </Button>
+              </Cel>
+              <Cel w={2}><Text color={color}>{glyph}</Text></Cel>
             </Box>
-          )
-        })}
-      </Box>
-      {a.data('statusLines') === true ? (
-        <Box flexDirection="row">
-          {phases.map(p => (
-            <Box width={cellW} flexShrink={0} paddingRight={2}>
-              <Text color={p.n === tabN ? C.dim : C.faint} wrap="truncate">{p.status || ' '}</Text>
-            </Box>
-          ))}
-        </Box>
-      ) : null}
-      {ruleOf(a.els, W)}
+            {wrapTo(p.status, W - 4).map(l => (
+              <Box paddingLeft={4}><Text color={C.faint} wrap="truncate-end">{l}</Text></Box>
+            ))}
+          </Box>
+        )
+      })}
     </Box>
   )]
 }
