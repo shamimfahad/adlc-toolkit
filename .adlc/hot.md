@@ -77,3 +77,5 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-28] architect-gate-cleared | REQ-005-flightdeck-vertical-pane | ADR-006 accepted, AC2 amended
 
 ## [2026-12-28] implement-gate-cleared | REQ-005-flightdeck-vertical-pane | 6 tasks, mod 562/562, 71 goldens
+
+## [2026-12-29] verify-gate-cleared | REQ-005-flightdeck-vertical-pane | findings: C0/M1/m2 (4 review rounds, 16 fixed)

@@ -31,7 +31,9 @@ ADR-005 draws the band, gate and phase pages through the mod's A2UI mapper and p
 
 ## Decision
 
-Option 3. In the wide pane (`bodyColumns ≥ narrowAt`) the REQ list and phase list are drawn by `hooks/navigator.tsx` as a `Client` from plain data; the details column stays `phasePage` → `buildPage` → `mapSurface`. PhaseStrip keeps its mapper path for the stacked (narrow) pane and the band head where it still draws. The arrangement row itself is chrome of the pane, not a surface.
+Option 3. In the wide pane (`bodyColumns ≥ narrowAt`) the REQ list and phase list are drawn by `hooks/navigator.tsx` as a `Client` from plain data; the details column stays `phasePage` → `buildPage` → `mapSurface`. PhaseStrip keeps its mapper path only in the stacked pane, as the list form of the band head (`head('list')`); no other band form builds it. The arrangement row itself is chrome of the pane, not a surface.
+
+The pane stacks (REQs, phases, then details, top to bottom, no navigator) in five cases: the band is narrower than `narrowAt`; the details column would be under `DETAILS_MIN` (36) wide; the pane is drawn off the terminal surface (the desktop app); the engine has no `Client` element to draw the navigator with (`hasClient` false in `paneLayout`); or the navigator Client has faulted this session (a `ui.fault` naming it), after which it stays stacked until the session ends.
 
 ## Consequences
 
