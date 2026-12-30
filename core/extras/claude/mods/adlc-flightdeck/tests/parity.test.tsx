@@ -24,6 +24,7 @@
 //     band-gate-working-120 — the same with isWorking: true (resume withheld)
 //     band-running-working-120 — implement in progress, a lane flying, isWorking: true
 //     band-sent-120 — a reply sent, the status says so
+//     band-idle-120 — nothing in flight (REQ-006): the idle row, the ring and ⤢
 //   REQ gate pages, the open gate on its own tab (story written for that gate, unless `nostory`)
 //     req-<n>-<phase>-gate-max-{120,100,80} for n = 1..5 — the wide pane at 120 and 100 (details 64 and 52 wide),
 //       the stacked pane at 80 (below narrowAt 84)
@@ -300,6 +301,8 @@ cell('band-gate-120-desktop', 120, 24, on => bandGate(on), { surface: 'desktop' 
 cell('band-gate-working-120', 120, 24, on => bandGate(on), { isWorking: true })
 cell('band-running-working-120', 120, 24, on => bandGate(on, { deck: deckOf(reqAt(3, {}, false)), gate: {}, lanes: [lane] }), { isWorking: true })
 cell('band-sent-120', 120, 24, on => bandGate(on, { pending: { req: 'REQ-042', at: 1 } }))
+// REQ-006: nothing in flight (REQ-042 shipped, the focus still on it): the idle row, `✈ flightdeck · nothing in flight`.
+cell('band-idle-120', 120, 24, on => bandGate(on, { deck: deckOf(buildReq('REQ-042-payment-retries', { currentPhase: 5, status: 'shipped' }, false, null, 0)), gate: {} }))
 
 // REQ gate pages: the open gate on its own tab, its story written for it.
 const reqGate = (on: On, n: number, extra: Seed = {}, story: string | null = storyAt(REQ_NAMES[n - 1] ?? 'ship')) => {

@@ -105,6 +105,10 @@
    "band-open",
    "expand"
   ],
+  "band-idle-120": [
+   "band-open",
+   "expand"
+  ],
   "band-running-working-120": [
    "band-open",
    "expand"

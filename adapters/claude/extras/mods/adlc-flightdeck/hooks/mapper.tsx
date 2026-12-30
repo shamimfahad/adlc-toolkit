@@ -190,10 +190,14 @@ const Band: Adapter = (c, a) => {
   return [row, ...(Array.isArray(below) ? below : [below])]
 }
 
-/** StatusLine: `✈ REQ · phase · step · n in flight · n at gate`, the texts inside the row's `band-open`. */
+/**
+ * StatusLine: `✈ REQ · phase · step · n in flight · n at gate`, the texts inside the row's `band-open`. With no REQ in
+ * the data (REQ-006, the idle row): `✈ flightdeck · nothing in flight`.
+ */
 const StatusLine: Adapter = (c, a) => {
   const { Text } = a.els
   const req = a.data('req') as { id?: unknown } | null
+  if (!req) return [<Text color={C.v} bold>✈ flightdeck</Text>, <Text dimColor> · nothing in flight</Text>]
   const warn = c.tone === 'warn'
   const step = str(a.get(c.step))
   const flying = num(a.data('flying')) ?? 0

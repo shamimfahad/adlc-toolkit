@@ -65,7 +65,7 @@ import {
   type ArtOf, type Debrief, type DebriefReader, type FlightNav, type PipelineState,
 } from './model'
 import {
-  BAND_SURFACE, DEBRIEF_GUTTER, OPTION_KEYS, STORY_ALL, buildAside, buildBandHead, buildBandRow, buildPage, buildTodoPage, chipState, shortId, storySections,
+  BAND_SURFACE, DEBRIEF_GUTTER, OPTION_KEYS, STORY_ALL, buildAside, buildBandHead, buildBandRow, buildIdleBandRow, buildPage, buildTodoPage, chipState, shortId, storySections,
   type CardView, type EvidenceView, type GateLineView, type StorySec,
 } from './surfaces'
 import {
@@ -864,8 +864,18 @@ async function setHeight($: Dollar, height: FlightHeight) {
   await update($, layoutA, l => (l.height === height ? l : { ...l, height }))
 }
 
-/** Opening from the band lands on the focus REQ's live phase (or the one at a gate). */
-async function openOn($: Dollar, height: FlightHeight = 'open') {
+/**
+ * Opening from the band lands on the focus REQ's live phase (or the one at a gate). From the idle row (`idle`, REQ-006:
+ * nothing in flight) it lands on the empty list instead: the view and the focus may still name a REQ that has since
+ * shipped, and they are cleared. A history pick sets both again; the next REQ's prompt sets the focus.
+ */
+async function openOn($: Dollar, height: FlightHeight = 'open', idle = false) {
+  if (idle) {
+    await setView($, v => ({ ...v, req: null, tab: 1, sub: { kind: 'page' } }))
+    await update($, focusA, () => null)
+    await setHeight($, height)
+    return
+  }
   if ((await read($, layoutA)).height === 'band') {
     const focus = await read($, focusA)
     const strip = await read($, stripA)
@@ -1365,7 +1375,21 @@ export const register: Register = on => {
     if (focus && !flying.includes(focus) && (showAll ? deck.reqs : inFlight(deck.reqs)).some(r => r.id === focus)) flying.unshift(focus)
     const flyingReqs = flying.map(id => deck.reqs.find(r => r.id === id)).filter((r): r is FlightReq => !!r)
     const r = flyingReqs.find(x => x.id === focus) ?? flyingReqs.find(x => x.waiting) ?? flyingReqs[0]
-    if (!r) { if (below) return below; const { Box: Empty } = $.ui.resolve(e); return <Empty /> } // nothing beneath, nothing in flight: an empty band
+    if (!r) {
+      // Nothing in flight (REQ-006): one idle row, `✈ flightdeck · nothing in flight`, so a band collapsed with `×` still
+      // shows a row that opens the cockpit (its REQ list then says `nothing in flight`). Until 0.13.0 it drew nothing.
+      const els = $.ui.resolve(e)
+      const { Box } = els
+      const settings = { ...DEFAULTS, ...(await read($, settingsA)) }
+      const surface = apply(emptyState(), buildIdleBandRow({
+        ...bandOf($, null, await read($, lanesA), false), pct: await contextPercent($), compactAt: settings.compactAt,
+      })).state.get(BAND_SURFACE)
+      const [row] = mapSurface(surface, els, {
+        open: () => void openOn($, 'open', true).catch(() => {}),
+        pressRing: () => void pressRing($, null).catch(() => {}),
+      }).nodes
+      return (below ? <Box flexDirection="column">{row as never}{below}</Box> : row) as never
+    }
     const lanes = await read($, lanesA)
     const now = (await read($, nowA)) || (await $.clock.now())
     const els = $.ui.resolve(e)
@@ -1679,8 +1703,9 @@ async function cockpit($: Dollar, e: RenderInput<'AbovePrompt'>, height: 'open' 
   const reviewNeeds = { total: allFindings.length, calls: allFindings.filter(needCall).length }
   const band = bandOf($, live, lanes, undecidedOf(live, allFindings, picks))
 
-  // Phase states for a REQ with no live state (a record): everything done.
-  const phases = live?.phases ?? names.map((name, i) => ({ n: i + 1, name, state: 'done' as const }))
+  // Phase states for a REQ with no live state (a record): everything done. With no REQ at all (REQ-006: opened from the
+  // idle row), nothing is reached: a finished look there would claim work that never ran.
+  const phases = live?.phases ?? names.map((name, i) => ({ n: i + 1, name, state: reqId ? 'done' as const : 'todo' as const }))
   const tabN = typeof view.tab === 'number' ? view.tab : 0
 
   // ----- small drawing pieces -----

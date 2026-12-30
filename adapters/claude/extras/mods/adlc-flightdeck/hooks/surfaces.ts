@@ -99,6 +99,24 @@ export function buildBandRow(v: BandRowView) {
 }
 
 /**
+ * The `band` surface for the one-row height with nothing in flight (REQ-006): `✈ flightdeck · nothing in flight`, the
+ * ring and ⤢, so the band collapsed with `×` still shows a row to open it from. The data carries no REQ (`req: null`).
+ */
+export function buildIdleBandRow(v: BandCommon) {
+  return message([
+    { id: 'root', component: 'Band', state: v.state, expandable: true, children: ['status', 'meter'] },
+    { id: 'status', component: 'StatusLine', phase: { '@path': '/req/phase' }, step: { '@path': '/status' }, tone: 'normal' },
+    { id: 'meter', component: 'ContextMeter', pct: { '@path': '/pct' }, showCompact: true },
+  ], {
+    height: 'band',
+    req: null,
+    status: '', flying: 0, atGate: 0,
+    resume: null,
+    ...ring(v),
+  })
+}
+
+/**
  * The `band` surface for the opened heights. The chips that fit are worked out here, as level 1 did: a chip never
  * shrinks, so as many as fit the width, the selected one always among them, then `+n more`.
  */

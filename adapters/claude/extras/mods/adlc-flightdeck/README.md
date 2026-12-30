@@ -91,6 +91,9 @@ and the pipeline's text gate cards still work there as before.
 ✈ REQ-sf-034 · review · gate: fix all? · 2 in flight · 1 at gate                   ◔ 30%  ⤢ [-]
 ```
 
+With nothing in flight the row is `✈ flightdeck · nothing in flight` (with the ring and `⤢`), so a band collapsed
+with `×` never vanishes; before REQ-006 it drew nothing.
+
 Clicking the text or `⤢` opens the flightdeck. `resume` appears before `⤢` only for a gate this
 session has no card for (opened in another session): it runs `/proceed <id>` (`/bugfix <id>` for a
 BUG), which re-emits it. It runs the command through `$.command.run`, queued until the session is idle;
@@ -492,7 +495,7 @@ renderer has to follow the same conventions:
 
 | Component | Also draws |
 |---|---|
-| `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢`; at open and max, the top row with `history · settings · ⤢/⤡ · ×`: on a phase, the controls (`✈ ‹ REQ › ‹ phase ›`, no chips) and, when stacked, the `PhaseStrip` list under it; on history, settings and the REQ list, the `ReqStrip` chips as its left half and a rule under it (0.13.0) |
+| `Band` | the one-row band around its `StatusLine` and context ring, with `resume` and `⤢` (with no REQ in the data, `req: null`, the StatusLine reads `✈ flightdeck · nothing in flight`: REQ-006); at open and max, the top row with `history · settings · ⤢/⤡ · ×`: on a phase, the controls (`✈ ‹ REQ › ‹ phase ›`, no chips) and, when stacked, the `PhaseStrip` list under it; on history, settings and the REQ list, the `ReqStrip` chips as its left half and a rule under it (0.13.0) |
 | `PhaseStrip` | the stacked cockpit's phase list, each result wrapped under its row (0.13.0) |
 | `GateCard` | the GATE line (from `/v/root`: glyph, tone, text), SO FAR, the story and blocks in page order, Claude's note, the rule, then the sent line or the card: summary, stacked options, the recommended option's consequence, the standard-options note, the `[⟳ compact first]` row |
 | `GateOption` | its Button; the letter (`hotkey`) only while the gate's page is on screen; `needsArg` fills the prompt (its head, then the address) instead of sending |
@@ -527,7 +530,7 @@ for a bad wait) clears the queue there and then. A clock that throws or rejects 
 being asked for; if it failed for the queue and fails again for a later trigger, the queue counts as lost.
 The queue lives in `hooks/model.ts` (`scanQueue`), so its tests drive the clock by hand.
 
-**Proof.** `tests/golden/` holds 71 drawn trees (REQ, BUG and `/task` pages, every tab state, every width
+**Proof.** `tests/golden/` holds 72 drawn trees (REQ, BUG and `/task` pages, every tab state, every width
 class, every fold, the band rows), and `tests/parity.test.tsx` checks today's tree equals each one. A golden
 that differs is a bug to fix, never a file to refresh — unless a release changes what a page draws on purpose.
 They were captured from 0.11.0 before any of this changed; two releases since have recaptured cells on purpose,
@@ -535,7 +538,8 @@ with `CAPTURE=1 node tests/golden/capture.mjs` on a machine that can run the sui
 changed seven cells (`req-2-*`, `bug-2-plan-gate-max-120`). The three-column cockpit (0.13.0) recaptured every
 cockpit cell (56; the six `band-*` rows are unchanged), added nine (three at 180 columns, which still draw the
 picks, the compose row, plan vs actual and the task tree, one at 84, and five fold cells moved to sizes that
-keep their named outcome) and retired the five old fold cells. The full list is in REQ-005's record. `node tests/golden/capture.mjs` captures them again in a temporary copy and
+keep their named outcome) and retired the five old fold cells. The full list is in REQ-005's record. The idle
+row (REQ-006) added one, `band-idle-120`. `node tests/golden/capture.mjs` captures them again in a temporary copy and
 says whether they are byte-identical (`CAPTURE=1` rewrites them, for a change like that). `tests/golden/buttons.json`
 lists every keyed Button in the goldens; `buttons.test.mjs` (run by the toolkit's hook suite) fails when
 a Button is pressed by no test. The toolkit's hook suite (`node --test tests/hooks/*.test.mjs`, from the

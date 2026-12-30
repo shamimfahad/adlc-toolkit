@@ -279,7 +279,7 @@ const state = (on: On, key: Key, value: unknown) =>
   on('state.get', { plugin: 'adlc-flightdeck', key } as never, async () => ({ value: { value, version: 1 } }) as never)
 
 describe('band', () => {
-  test('says nothing until this session flies a REQ, even with REQs open in the vault', async ($, on) => {
+  test('names no REQ until this session flies one, even with REQs open in the vault: the idle row, then the engine\'s band', async ($, on) => {
     on('clock.now', async () => ({ value: 5000 }))
     state(on, 'deck', vaultDeck)
     on('ui.render', { component: 'AbovePrompt' }, async ($, e) => { const { Text } = $.ui.resolve(e); return <Text>engine</Text> })
@@ -287,8 +287,45 @@ describe('band', () => {
       const ui = await $.ui.mount({ plugin: 'adlc-flightdeck', surface, ...BAND(false) })
       expect(await ui.find({ type: 'Text', text: /engine/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /BUG-016/ })).toBeUndefined()
+      expect((await ui.find({ key: 'band-open' }))?.text).toMatch(/✈ flightdeck · nothing in flight/) // REQ-006
       await ui.unmount()
     }
+  })
+
+  // REQ-006: the idle row. The layout, view and focus are live (the press's writes land and the next draw reads them);
+  // REQ-042 has just shipped and the view and focus still name it (C1: the press must not open on it).
+  for (const key of ['band-open', 'expand']) test(`REQ-006: nothing in flight, one row: the idle row; pressing ${key} opens the cockpit on the empty list`, async ($, on) => {
+    on('clock.now', async () => ({ value: 5000 }))
+    const shipped = buildReq('REQ-042-payment-retries', { currentPhase: 5, status: 'shipped' } as never, false, null, 0)
+    state(on, 'deck', { ...deck, reqs: [shipped] })
+    const box: Record<string, unknown> = { layout: { height: 'band' }, focus: 'REQ-042', view: { req: 'REQ-042', tab: 5, sub: { kind: 'page' } } }
+    const ver: Record<string, number> = { layout: 1, focus: 1, view: 1 }
+    for (const k of Object.keys(box)) on('state.get', { plugin: 'adlc-flightdeck', key: k } as never, async () => ({ value: { value: box[k], version: ver[k] } }) as never)
+    on('state.set', async ($, e, next) => {
+      const { key: k, value, ifVersion } = e as { key: string; value: unknown; ifVersion?: number }
+      if (!(k in box)) return next(e)
+      if (ifVersion !== undefined && ifVersion !== ver[k]) return { value: { isSet: false, version: ver[k] } } as never
+      box[k] = value
+      ver[k] = (ver[k] ?? 0) + 1
+      return { value: { isSet: true, version: ver[k] } } as never
+    })
+    const band =await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'terminal', ...BAND(false) })
+    expect((await band.find({ key: 'band-open' }))?.text).toBe('✈ flightdeck · nothing in flight')
+    expect(await band.find({ key: 'expand' })).toBeDefined()
+    expect(await band.find({ text: /resume/ })).toBeUndefined()
+    await band.press({ key })
+    // The press starts openOn and does not wait for it (`void …`): let its three writes land.
+    for (let i = 0; i < 200 && (box.layout as { height: string }).height === 'band'; i++) await Promise.resolve()
+    await band.unmount()
+    expect(box.layout).toMatchObject({ height: 'open' })
+    expect(box.focus).toBeNull()
+    expect(box.view).toMatchObject({ req: null })
+    const open = await $.ui.mount({ plugin: 'adlc-flightdeck', surface: 'desktop', ...BAND(false) }) // the stacked pane: its lists are in the tree
+    expect(await open.find({ type: 'Text', text: /nothing in flight/ })).toBeDefined()
+    expect(await open.find({ type: 'Text', text: /Not flying a REQ in this session/ })).toBeDefined()
+    expect(await open.find({ type: 'Text', text: /REQ-042(?!`)/ })).toBeUndefined() // only the hint's example names it
+    expect(await open.find({ type: 'Text', text: /✓/ })).toBeUndefined() // C2: no phase drawn as done with no REQ
+    await open.unmount()
   })
 
   test('one line for the REQ being flown, with details', async ($, on) => {

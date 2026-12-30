@@ -153,7 +153,7 @@ Use both. They serve different purposes.
 
 **Why it exists:** Stubs answer with a fixed version and shape; the engine checks both.
 
-**Don't:** Don't stub atoms a press or scan writes (open a phase with a `home-<n>` press in the stacked pane or `step-phase-next`/`-prev` at any width, instead of seeding `view`; the wide pane's phase list is a Client, G26); return `{ text: e.text }` from `prompt.submit`; match stubbed paths with `endsWith`; write the clock hooks yourself to refuse a timer; test adapters through the mod's own render; throw, don't `expect`, in describe-time helpers.
+**Don't:** Don't stub atoms a press or scan writes (open a phase with a `home-<n>` press in the stacked pane or `step-phase-next`/`-prev` at any width, instead of seeding `view`; the wide pane's phase list is a Client, G26) — unless the stub is versioned: it answers `state.get` with a version it keeps, and `state.set` itself with `{ value: { isSet, version } }`, honouring `ifVersion` and not calling `next` (REQ-006's idle-row test in `tests/flightdeck.test.tsx`); return `{ text: e.text }` from `prompt.submit`; match stubbed paths with `endsWith`; write the clock hooks yourself to refuse a timer; test adapters through the mod's own render; throw, don't `expect`, in describe-time helpers.
 
 **Related:** [[knowledge/gotchas#^g16|G16]]
 
@@ -179,7 +179,7 @@ Use both. They serve different purposes.
 
 **Related:** [[knowledge/gotchas#^g19|G19]]
 
-## G19 — The flightdeck goldens: only the band cells are 0.11.0's; the rest are recaptured on purpose and listed ^g19
+## G19 — The flightdeck goldens: only the six older band cells are 0.11.0's; the rest are recaptured on purpose and listed ^g19
 
 | Field | Value |
 |---|---|
@@ -189,7 +189,7 @@ Use both. They serve different purposes.
 | Status | confirmed |
 | Severity | careful (check before touching) |
 
-**What:** `tests/golden/*.ts` are `drawn()` trees first captured from mod 0.11.0; two releases recaptured cells on purpose. 0.12.2 recaptured seven (the `YOU SAID` removal): `req-2-architect-gate-max-80`, `-max-100`, `-max-120`, `req-2-architect-gate-open-120`, `req-2-cleared-max-80`, `req-2-cleared-max-120`, `bug-2-plan-gate-max-120` (and `buttons.json`). Mod 0.13.0 (REQ-005, the three-column cockpit) recaptured on purpose every cockpit golden: 56 cells (REQ spec/architect/implement/review/ship, BUG, `/task` and fold cells at 80, 100 and 120, the two `-desktop` cells and `req-3-implement-home-80`), added 9 (`req-2-architect-gate-max-180`, `req-4-review-gate-max-180`, `req-4-review-picked-max-180`, which keep the picks, compose row, plan vs actual and task tree drawn; `req-3-implement-gate-max-84`; five fold cells moved to sizes that keep their named outcome) and retired 5 (`fold-collapsed-120x12`, `fold-drop-compact-80x22`, `fold-drop-summary-120x20`, `fold-drop-summary-80x21`, `fold-scrolls-80x12`), with `index.ts` and `buttons.json` rewritten: 71 in all. The six `band-*` goldens are unchanged and are the only cells still 0.11.0's. The full per-cell list is in REQ-005's record ([[REQ-005]], the `.md` beside its folder, written at wrap-up), not in its gitignored working set. `capture.mjs` re-runs the current hooks, so "byte-identical" proves determinism, not provenance. `timeOf` in `hooks/vault.ts` prints local time, so any golden with a clock time ties to the capturing machine's time zone.
+**What:** `tests/golden/*.ts` are `drawn()` trees first captured from mod 0.11.0; two releases recaptured cells on purpose. 0.12.2 recaptured seven (the `YOU SAID` removal): `req-2-architect-gate-max-80`, `-max-100`, `-max-120`, `req-2-architect-gate-open-120`, `req-2-cleared-max-80`, `req-2-cleared-max-120`, `bug-2-plan-gate-max-120` (and `buttons.json`). Mod 0.13.0 (REQ-005, the three-column cockpit) recaptured on purpose every cockpit golden: 56 cells (REQ spec/architect/implement/review/ship, BUG, `/task` and fold cells at 80, 100 and 120, the two `-desktop` cells and `req-3-implement-home-80`), added 9 (`req-2-architect-gate-max-180`, `req-4-review-gate-max-180`, `req-4-review-picked-max-180`, which keep the picks, compose row, plan vs actual and task tree drawn; `req-3-implement-gate-max-84`; five fold cells moved to sizes that keep their named outcome) and retired 5 (`fold-collapsed-120x12`, `fold-drop-compact-80x22`, `fold-drop-summary-120x20`, `fold-drop-summary-80x21`, `fold-scrolls-80x12`), with `index.ts` and `buttons.json` rewritten: 71 then. REQ-006 (the idle band row) added `band-idle-120`, with `index.ts` and `buttons.json` rewritten again: 72 in all. The six older `band-*` goldens are unchanged and are the only cells still 0.11.0's. The full per-cell list is in REQ-005's record ([[REQ-005]], the `.md` beside its folder, written at wrap-up), not in its gitignored working set. `capture.mjs` re-runs the current hooks, so "byte-identical" proves determinism, not provenance. `timeOf` in `hooks/vault.ts` prints local time, so any golden with a clock time ties to the capturing machine's time zone.
 
 **Where:** `core/extras/claude/mods/adlc-flightdeck/tests/golden/`, `timeOf` in `hooks/vault.ts`.
 

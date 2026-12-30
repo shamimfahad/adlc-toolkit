@@ -89,3 +89,10 @@ Approve after 4 review rounds: all actionable findings fixed and re-proven; mod 
 ## [2026-12-29] gotcha | G28 — capture.mjs never removes a golden whose cell was renamed
 
 ## [2026-12-29] req-shipped | REQ-005-flightdeck-vertical-pane | the flightdeck cockpit in three columns — REQs, phases, details (mod 0.13.0)
+
+## [2026-12-30] task-plan-cleared | REQ-006-flightdeck-idle-band
+## [2026-12-30] work-path-set | REQ-006-flightdeck-idle-band | branch (feat/REQ-005-flightdeck-vertical-pane, per the user)
+## [2026-12-30] lesson | L-REQ-006-1 — a new surface builder needs a parity cell in the same change
+## [2026-12-30] gotcha | G17 — a versioned live atom stub is the safe exception
+
+## [2026-12-30] req-shipped | REQ-006-flightdeck-idle-band | the flightdeck idle band row: ✈ flightdeck · nothing in flight (mod 0.13.0)
